@@ -1,11 +1,12 @@
+
 package com.nemo.ai
 
 import android.app.AlarmManager
-import android.app.BroadcastReceiver
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -27,20 +28,6 @@ object ClassMeetingReminders {
     private const val EXTRA_HOUR = "meeting_hour"
     private const val EXTRA_MINUTE = "meeting_minute"
 
-    /**
-     * dayOfWeek:
-     * Calendar.SUNDAY = 1
-     * Calendar.MONDAY = 2
-     * ...
-     * Calendar.SATURDAY = 7
-     *
-     * Example:
-     * scheduleWeekly(
-     *     context, 101, "Physics",
-     *     Calendar.MONDAY, 18, 0,
-     *     "Google Meet", "https://meet.google.com/xxx-yyyy-zzz"
-     * )
-     */
     fun scheduleWeekly(
         context: Context,
         id: Int,
@@ -51,6 +38,7 @@ object ClassMeetingReminders {
         platform: String,
         meetingLink: String = ""
     ): Boolean {
+
         if (id <= 0 ||
             className.isBlank() ||
             dayOfWeek !in Calendar.SUNDAY..Calendar.SATURDAY ||
@@ -59,7 +47,9 @@ object ClassMeetingReminders {
         ) return false
 
         val service = platform.trim().lowercase()
-        if (service != "google meet" && service != "meet" &&
+
+        if (service != "google meet" &&
+            service != "meet" &&
             service != "zoom"
         ) return false
 
@@ -96,19 +86,24 @@ object ClassMeetingReminders {
     }
 
     fun cancel(context: Context, id: Int) {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+        val prefs =
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
         val alarmManager =
             context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
-        val intent = Intent(context, ClassMeetingReminderReceiver::class.java)
-            .setAction(ACTION_FIRE)
-            .setData(Uri.parse("nemo-class://$id"))
+        val intent =
+            Intent(context, ClassMeetingReminderReceiver::class.java)
+                .setAction(ACTION_FIRE)
+                .setData(Uri.parse("nemo-class://$id"))
 
         val pending = PendingIntent.getBroadcast(
             context,
             id,
             intent,
-            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+            PendingIntent.FLAG_NO_CREATE or
+                PendingIntent.FLAG_IMMUTABLE
         )
 
         if (pending != null) {
@@ -123,6 +118,7 @@ object ClassMeetingReminders {
         context: Context,
         data: JSONObject
     ): Boolean {
+
         val id = data.optInt("id")
         val day = data.optInt("day")
         val hour = data.optInt("hour")
@@ -143,7 +139,7 @@ object ClassMeetingReminders {
         val intent =
             Intent(context, ClassMeetingReminderReceiver::class.java).apply {
                 action = ACTION_FIRE
-                data = Uri.parse("nemo-class://$id")
+                this.data = Uri.parse("nemo-class://$id")
                 putExtra(EXTRA_ID, id)
                 putExtra(EXTRA_TITLE, data.optString("title"))
                 putExtra(EXTRA_PLATFORM, data.optString("platform"))
@@ -157,29 +153,36 @@ object ClassMeetingReminders {
             context,
             id,
             intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            PendingIntent.FLAG_UPDATE_CURRENT or
+                PendingIntent.FLAG_IMMUTABLE
         )
 
         val alarmManager =
             context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
         return try {
+
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                 !alarmManager.canScheduleExactAlarms()
             ) {
+
                 alarmManager.setAndAllowWhileIdle(
                     AlarmManager.RTC_WAKEUP,
                     next.timeInMillis,
                     pending
                 )
+
             } else {
+
                 alarmManager.setExactAndAllowWhileIdle(
                     AlarmManager.RTC_WAKEUP,
                     next.timeInMillis,
                     pending
                 )
             }
+
             true
+
         } catch (_: SecurityException) {
             false
         }
@@ -192,6 +195,7 @@ object ClassMeetingReminders {
         platform: String,
         link: String
     ) {
+
         createChannel(context)
 
         val destination = if (link.isNotBlank()) {
@@ -202,6 +206,7 @@ object ClassMeetingReminders {
             } else {
                 "https://meet.google.com"
             }
+
             Intent(Intent.ACTION_VIEW, Uri.parse(home))
         }.apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -211,27 +216,33 @@ object ClassMeetingReminders {
             context,
             id + 50000,
             destination,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            PendingIntent.FLAG_UPDATE_CURRENT or
+                PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = if (Build.VERSION.SDK_INT >= 26) {
-            Notification.Builder(context, CHANNEL)
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(context)
-        }.apply {
-            setSmallIcon(android.R.drawable.ic_dialog_info)
-            setContentTitle("Class starting: $title")
-            setContentText("Tap to open your $platform class.")
-            setStyle(
-                Notification.BigTextStyle().bigText(
-                    "$title is scheduled now on $platform. Tap to open it."
+        val notification =
+            if (Build.VERSION.SDK_INT >= 26) {
+                Notification.Builder(context, CHANNEL)
+            } else {
+                @Suppress("DEPRECATION")
+                Notification.Builder(context)
+            }.apply {
+
+                setSmallIcon(android.R.drawable.ic_dialog_info)
+                setContentTitle("Class starting: $title")
+                setContentText("Tap to open your $platform class.")
+
+                setStyle(
+                    Notification.BigTextStyle().bigText(
+                        "$title is scheduled now on $platform. Tap to open it."
+                    )
                 )
-            )
-            setContentIntent(openPending)
-            setAutoCancel(true)
-            priority = Notification.PRIORITY_HIGH
-        }.build()
+
+                setContentIntent(openPending)
+                setAutoCancel(true)
+                priority = Notification.PRIORITY_HIGH
+
+            }.build()
 
         val manager =
             context.getSystemService(Context.NOTIFICATION_SERVICE)
@@ -241,13 +252,16 @@ object ClassMeetingReminders {
     }
 
     internal fun createChannel(context: Context) {
+
         if (Build.VERSION.SDK_INT >= 26) {
+
             val channel = NotificationChannel(
                 CHANNEL,
                 "Class meeting reminders",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Reminders for Google Meet and Zoom classes"
+                description =
+                    "Reminders for Google Meet and Zoom classes"
             }
 
             val manager =
@@ -259,10 +273,14 @@ object ClassMeetingReminders {
     }
 
     internal fun rearmSaved(context: Context) {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+        val prefs =
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
         prefs.all.forEach { (key, value) ->
+
             if (key.startsWith("class_") && value is String) {
+
                 runCatching {
                     scheduleNext(context, JSONObject(value))
                 }
@@ -274,21 +292,39 @@ object ClassMeetingReminders {
         context: Context,
         intent: Intent
     ) {
+
         val id = intent.getIntExtra(EXTRA_ID, -1)
         if (id <= 0) return
 
-        val title = intent.getStringExtra(EXTRA_TITLE) ?: "Your class"
-        val platform = intent.getStringExtra(EXTRA_PLATFORM) ?: "Google Meet"
-        val link = intent.getStringExtra(EXTRA_LINK) ?: ""
+        val title =
+            intent.getStringExtra(EXTRA_TITLE) ?: "Your class"
+
+        val platform =
+            intent.getStringExtra(EXTRA_PLATFORM) ?: "Google Meet"
+
+        val link =
+            intent.getStringExtra(EXTRA_LINK) ?: ""
 
         showReminder(context, id, title, platform, link)
 
         val data = JSONObject().apply {
             put("id", id)
-            put("title", title)
-            put("day", intent.getIntExtra(EXTRA_DAY, Calendar.MONDAY))
-            put("hour", intent.getIntExtra(EXTRA_HOUR, 9))
-            put("minute", intent.getIntExtra(EXTRA_MINUTE, 0))
+            put(
+                "title",
+                title
+            )
+            put(
+                "day",
+                intent.getIntExtra(EXTRA_DAY, Calendar.MONDAY)
+            )
+            put(
+                "hour",
+                intent.getIntExtra(EXTRA_HOUR, 9)
+            )
+            put(
+                "minute",
+                intent.getIntExtra(EXTRA_MINUTE, 0)
+            )
             put("platform", platform)
             put("link", link)
         }
@@ -300,7 +336,9 @@ object ClassMeetingReminders {
 class ClassMeetingReminderReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
+
         when (intent.action) {
+
             "com.nemo.ai.CLASS_MEETING_FIRE" -> {
                 ClassMeetingReminders.fire(context, intent)
             }
