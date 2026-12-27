@@ -133,9 +133,12 @@ object Reminders {
     }
 
     private fun midnight(ms: Long): Long {
-        val c = Calendar.getInstance()
+        val c = Calendar.getInstance(CHENNAI_TZ)
         c.timeInMillis = ms
-        c.set(Calendar.HOUR_OF_DAY, 0); c.set(Calendar.MINUTE, 0); c.set(Calendar.SECOND, 0); c.set(Calendar.MILLISECOND, 0)
+        c.set(Calendar.HOUR_OF_DAY, 0)
+        c.set(Calendar.MINUTE, 0)
+        c.set(Calendar.SECOND, 0)
+        c.set(Calendar.MILLISECOND, 0)
         return c.timeInMillis
     }
 
@@ -440,31 +443,61 @@ object Reminders {
 
     // ---- 2. Tiruppavai (Margazhi)
 
+    /**
+     * Find the first Chennai civil date on which the Panchang API reports Tamil month Margazhi.
+     * We do not ask an AI model for this date and never substitute a guessed date.
+     * The same Panchang API is already used by the morning brief.
+     */
     private fun margazhiStart(c: Context, year: Int): Long? {
-        val p = Cfg.p(c)
-        val f = SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH)
-        p.getString("marg_$year", null)?.let { s -> try { return f.parse(s)!!.time } catch (_: Exception) {} }
-        val o = Brain.ask(c, "On which date in December $year does the Tamil month Margazhi begin (the first day of Margazhi, Dhanu Sankranti) as per the Tamil Nadu panchang? Reply with the date in yyyy-MM-dd format.", record = false)
-        val failed = o.optBoolean("err", false)
-        val m = Regex("(\\d{4})-(\\d{2})-(\\d{2})").find(o.optString("say"))
-        val ok = !failed && m != null && m.groupValues[1].toInt() == year && m.groupValues[2] == "12" && m.groupValues[3].toInt() in 14..18
-        val s = if (ok) m!!.value else "$year-12-16"
-        if (ok) p.edit().putString("marg_$year", s).apply()
-        return try { f.parse(s)!!.time } catch (e: Exception) { null }
+        val prefs = Cfg.p(c)
+        val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH).apply {
+            timeZone = CHENNAI_TZ
+            isLenient = false
+        }
+        val margazhiMonth = Regex("\\b(margazhi|margali)\\b", I)
+
+        // Verify any saved value. Older app versions could have cached an AI-guessed date.
+        val cached = prefs.getString("marg_$year", null)
+        if (!cached.isNullOrBlank()) {
+            val cachedDate = try { dateFormat.parse(cached) } catch (_: Exception) { null }
+            if (cachedDate != null) {
+                val verified = try { PanchangFetcher.fetchDate(cached) } catch (_: Exception) { null }
+                val month = if (verified.isNullOrBlank()) "" else parseStar(verified).second
+                if (margazhiMonth.containsMatchIn(month)) return cachedDate.time
+            }
+        }
+
+        // Margazhi begins around mid-December. Check each candidate date with live Panchang data.
+        for (day in 14..18) {
+            val candidate = "$year-12-${day.toString().padStart(2, '0')}"
+            val answer = try { PanchangFetcher.fetchDate(candidate) } catch (_: Exception) { null }
+                ?: continue
+            val month = parseStar(answer).second
+            if (margazhiMonth.containsMatchIn(month)) {
+                val parsed = try { dateFormat.parse(candidate) } catch (_: Exception) { null }
+                if (parsed != null) {
+                    prefs.edit().putString("marg_$year", candidate).apply()
+                    return parsed.time
+                }
+            }
+        }
+
+        // If Panchang cannot verify the date, skip today's Pasuram rather than send the wrong one.
+        return null
     }
 
-    /** 1..30 while Margazhi is running, else 0. */
+    /** 1..30 while Margazhi is running, else 0. All date arithmetic uses Chennai time. */
     private fun tiruppavaiDay(c: Context): Int {
-        val cal = Calendar.getInstance()
-        val y = cal.get(Calendar.YEAR)
+        val now = System.currentTimeMillis()
+        val cal = Calendar.getInstance(CHENNAI_TZ).apply { timeInMillis = now }
         val year = when (cal.get(Calendar.MONTH)) {
-            Calendar.DECEMBER -> y
-            Calendar.JANUARY -> y - 1
+            Calendar.DECEMBER -> cal.get(Calendar.YEAR)
+            Calendar.JANUARY -> cal.get(Calendar.YEAR) - 1
             else -> return 0
         }
         val start = margazhiStart(c, year) ?: return 0
-        val d = TimeUnit.MILLISECONDS.toDays(midnight(System.currentTimeMillis()) - midnight(start)).toInt() + 1
-        return if (d in 1..30) d else 0
+        val days = TimeUnit.MILLISECONDS.toDays(midnight(now) - midnight(start)).toInt() + 1
+        return if (days in 1..30) days else 0
     }
 
     private fun postTiruppavai(c: Context, manual: Boolean) {
@@ -479,7 +512,7 @@ object Reminders {
         val body = plain(o)
         storeForTap(c, "tir", title, body)
         notify(c, 4002, title, body, showPi(c, "tir"))
-        Cfg.p(c).edit().putString("tir_last", SimpleDateFormat("yyyyMMdd", Locale.ENGLISH).format(Date())).apply()
+        Cfg.p(c).edit().putString("tir_last", chennaiDate(System.currentTimeMillis(), "yyyyMMdd")).apply()
     }
 
     // ---- Alvar of the day (every day, not only on a star day)
