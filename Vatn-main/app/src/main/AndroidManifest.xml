@@ -2,31 +2,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Permissions -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.INTERNET" />
-
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
-
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
-    <!-- NEW: Read Google Calendar events -->
-    <uses-permission android:name="android.permission.READ_CALENDAR" />
-
-    <!-- Speech recognition visibility -->
     <queries>
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
-
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
@@ -39,87 +30,71 @@
         android:roundIcon="@mipmap/ic_launcher"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
 
-        <!-- Main Nemo screen -->
         <activity
             android:name=".MainActivity"
             android:exported="true">
-
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-
         </activity>
 
-        <!-- Quick chat -->
         <activity
             android:name=".QuickActivity"
             android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar"
             android:excludeFromRecents="true"
             android:taskAffinity="" />
 
-        <!-- PDF generator -->
         <activity
             android:name=".PdfGeneratorActivity"
             android:exported="false" />
 
-        <!-- Vedantu login -->
         <activity
             android:name=".VedantuLoginActivity"
             android:exported="false" />
 
-        <!-- Photo picker -->
         <activity
             android:name=".PhotoPickerActivity"
             android:exported="false"
             android:excludeFromRecents="true" />
 
-        <!-- Existing Nemo alarm receiver -->
         <receiver
             android:name=".NemoAlarmReceiver"
             android:exported="false" />
 
-        <!-- Existing boot receiver -->
         <receiver
             android:name=".BootReceiver"
             android:exported="true">
-
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
-
         </receiver>
 
-        <!-- Existing topic task reminders -->
-        <receiver
-            android:name=".TaskAlarmReceiver"
-            android:exported="false">
-
-            <intent-filter>
-                <action android:name="com.nemo.ai.TASK_REMINDER" />
-            </intent-filter>
-
-        </receiver>
-
-        <!-- NEW: Meet and Zoom reminders -->
+        <!-- Weekly class meeting reminders -->
         <receiver
             android:name=".ClassMeetingReminderReceiver"
             android:exported="false" />
 
-        <!-- Existing morning brief service -->
+        <!-- Topic task reminders -->
+        <receiver
+            android:name=".TaskAlarmReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.nemo.ai.TASK_REMINDER" />
+            </intent-filter>
+        </receiver>
+
         <service
             android:name=".BriefService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
-        <!-- Existing floating Nemo service -->
         <service
             android:name=".OverlayService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
-        <!-- Existing accessibility service -->
         <service
             android:name=".NemoAccess"
             android:exported="true"
@@ -133,9 +108,7 @@
             <meta-data
                 android:name="android.accessibilityservice"
                 android:resource="@xml/nemo_access" />
-
         </service>
 
     </application>
-
 </manifest>
