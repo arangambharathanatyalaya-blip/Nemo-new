@@ -1,0 +1,106 @@
+
+name: Build Nemo APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Nemo Android APK
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Check project files
+        run: |
+          test -f settings.gradle.kts
+          test -f build.gradle.kts
+          test -f gradle.properties
+          test -f app/build.gradle.kts
+          test -f app/src/main/AndroidManifest.xml
+
+          test -f app/src/main/assets/bubble.html
+          test -f app/src/main/assets/nemo_launcher_original.webp
+
+          test -f app/src/main/java/com/nemo/ai/brain.kt
+          test -f app/src/main/java/com/nemo/ai/MainActivity.kt
+          test -f app/src/main/java/com/nemo/ai/PanchangFetcher.kt
+          test -f app/src/main/java/com/nemo/ai/Reminders.kt
+          test -f app/src/main/java/com/nemo/ai/OverlayService.kt
+
+          test -f app/src/main/res/mipmap-mdpi/ic_launcher.png
+          test -f app/src/main/res/mipmap-hdpi/ic_launcher.png
+          test -f app/src/main/res/mipmap-xhdpi/ic_launcher.png
+          test -f app/src/main/res/mipmap-xxhdpi/ic_launcher.png
+          test -f app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+
+          echo "All required Nemo files found."
+
+      - name: Validate XML
+        run: |
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          files = [
+              Path("app/src/main/AndroidManifest.xml"),
+              Path("app/src/main/res/xml/nemo_access.xml"),
+              Path("app/src/main/res/values/nemo_strings.xml"),
+          ]
+
+          for file in files:
+              ET.parse(file)
+              print(f"Valid XML: {file}")
+          PY
+
+      - name: Build Nemo APK
+        run: |
+          gradle --no-daemon clean assembleDebug --stacktrace
+
+      - name: Verify APK
+        run: |
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+
+          if [ ! -f "$APK" ]; then
+            echo "ERROR: Nemo APK not generated!"
+            exit 1
+          fi
+
+          echo "Nemo APK successfully generated."
+
+      - name: Prepare APK
+        run: |
+          mkdir -p out
+          cp app/build/outputs/apk/debug/app-debug.apk \
+             out/Nemo-APK.apk
+
+      - name: Upload Nemo APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nemo-APK
+          path: out/Nemo-APK.apk
+          if-no-files-found: error
+          retention-days: 14
