@@ -9,21 +9,21 @@
 :root.dark{--panel:#1a1d26;--fg:#eceef4;--muted:#98a0b3;--line:#2c3140;--bg:#0d0f14}
 *{box-sizing:border-box}
 body{margin:0;padding:4px;background:transparent;font:14px/1.5 system-ui,sans-serif;color:var(--fg)}
-#card{position:relative;background:var(--panel);border:2px solid var(--c);border-radius:22px;padding:12px 14px}
-.x{position:absolute;right:12px;top:6px;color:var(--muted);font-size:16px;padding:4px}
+#card{position:relative;background:var(--panel);border:2px solid var(--c);border-radius:22px;padding:12px 14px;min-height:55px}
+.x{position:absolute;right:12px;top:6px;color:var(--muted);font-size:16px;padding:4px;z-index:5}
 .q{font-size:12px;color:var(--muted);margin:0 22px 6px 0}
-.say{overflow-wrap:anywhere}
+.say{overflow-wrap:anywhere;white-space:normal}
 .say .h{font-weight:700;font-size:15px;color:var(--c);margin:0 0 4px}
 .say .li{position:relative;padding-left:16px;margin:2px 0}
 .say .li::before{content:"•";position:absolute;left:3px;color:var(--c);font-weight:700}
 .say b{font-weight:700}
-img.pic{width:100%;display:block;border-radius:12px;background:color-mix(in srgb,var(--c) 8%,transparent)}
+img.pic{width:100%;display:block;border-radius:12px;background:var(--bg)}
 .acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
 table{border-collapse:collapse;width:100%;margin-top:10px;font-size:13px;display:block;overflow-x:auto}
-th{background:color-mix(in srgb,var(--c) 22%,transparent)}
+th{background:var(--bg)}
 th,td{border:1px solid var(--line);padding:5px 8px;text-align:left}
-svg{display:block;width:100%;max-width:100%;height:auto;max-height:65vh;overflow:visible;margin:10px auto 0;color:var(--fg);border-radius:12px;background:color-mix(in srgb,var(--c) 7%,transparent)}
-canvas{width:100%;height:230px;margin-top:10px;border-radius:12px;background:color-mix(in srgb,var(--c) 8%,transparent);touch-action:none}
+svg{display:block;width:100%;max-width:100%;height:auto;max-height:65vh;overflow:visible;margin:10px auto 0;color:var(--fg);border-radius:12px;background:var(--bg)}
+canvas{width:100%;height:230px;margin-top:10px;border-radius:12px;background:var(--bg);touch-action:none}
 .dots span{display:inline-block;width:8px;height:8px;margin:0 2px;border-radius:50%;background:var(--c);animation:bn 1s infinite}
 .dots span:nth-child(2){animation-delay:.15s}
 .dots span:nth-child(3){animation-delay:.3s}
@@ -39,8 +39,7 @@ canvas{width:100%;height:230px;margin-top:10px;border-radius:12px;background:col
 .ha{background:var(--bg);border:1px solid var(--line);border-radius:16px 16px 16px 4px;padding:7px 11px;margin:6px 24px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
 .blk{position:relative;margin-top:10px}
 .chatrow{display:flex;gap:8px;margin-top:12px;padding:10px 0 2px;position:relative;z-index:9999;background:var(--panel);pointer-events:auto;touch-action:manipulation}
-.chatrow input{display:block;min-width:0;flex:1;position:relative;z-index:10000;border:1px solid var(--c);border-radius:20px;padding:12px;font:16px system-ui,sans-serif;background:var(--bg);color:var(--fg);outline:none;pointer-events:auto;touch-action:manipulation;-webkit-user-select:text;user-select:text;caret-color:var(--c)}
-.chatrow input:focus{box-shadow:0 0 0 2px color-mix(in srgb,var(--c) 25%,transparent)}
+.chatrow input{display:block;min-width:0;flex:1;position:relative;z-index:10000;border:1px solid var(--c);border-radius:20px;padding:12px;font:16px system-ui,sans-serif;background:var(--bg);color:var(--fg);outline:none;pointer-events:auto;touch-action:manipulation;user-select:text;caret-color:var(--c)}
 .chatrow button{position:relative;z-index:10000;flex-shrink:0;min-width:44px;min-height:44px;border:0;border-radius:50%;padding:8px 12px;background:var(--c);color:white;font-size:20px;pointer-events:auto;touch-action:manipulation}
 .fsb{display:block;margin:0 0 6px auto;border:1px solid var(--line);background:var(--bg);color:var(--fg);border-radius:99px;padding:4px 12px;font:12px system-ui}
 body.fs{padding:0}
@@ -55,113 +54,248 @@ body.fs img.pic{max-height:calc(100vh - 80px);object-fit:contain}
 </head>
 <body>
 <div id="card"></div>
+
 <script>
+"use strict";
+
 const card=document.getElementById('card');
 
-function setup(c,d){
- document.documentElement.style.setProperty('--c',c);
- document.documentElement.classList.toggle('dark',!!d);
+function bridge(name,...args){
+ try{
+  if(window.Android && typeof Android[name]==='function'){
+   return Android[name](...args);
+  }
+ }catch(e){
+  console.log("Nemo Android bridge error:",name,e);
+ }
+ return null;
 }
+
+function setup(c,d){
+ try{
+  document.documentElement.style.setProperty('--c',c||'#4f7cff');
+  document.documentElement.classList.toggle('dark',!!d);
+ }catch(e){console.log(e)}
+}
+
 function rs(){
  if(document.body.classList.contains("fs"))return;
- setTimeout(()=>Android.resize(Math.ceil(card.offsetHeight+12)),40);
+
+ setTimeout(()=>{
+  try{
+   if(window.Android && typeof Android.resize==='function'){
+    Android.resize(Math.ceil(card.offsetHeight+12));
+   }
+  }catch(e){
+   console.log("Nemo resize error:",e);
+  }
+ },80);
 }
+
 function add(t,c){
  const e=document.createElement('div');
- e.className=c;
- e.textContent=t;
+ e.className=c||'say';
+ e.textContent=String(t??'');
  card.appendChild(e);
+ return e;
 }
-// Neat text: "# Title", "• bullet" lines and **bold**, built safely (no innerHTML).
+
 function inl(e,l){
  l.split('**').forEach((s,i)=>{
   if(!s)return;
-  if(i%2){const b=document.createElement('b');b.textContent=s;e.appendChild(b)}
-  else e.appendChild(document.createTextNode(s));
+  if(i%2){
+   const b=document.createElement('b');
+   b.textContent=s;
+   e.appendChild(b);
+  }else{
+   e.appendChild(document.createTextNode(s));
+  }
  });
 }
+
 function rich(t){
- const d=document.createElement('div');d.className='say';
- String(t).split('\n').forEach(l=>{
-  if(!l.trim()){const s=document.createElement('div');s.style.height='6px';d.appendChild(s);return}
-  const e=document.createElement('div');let m;
-  if((m=/^\s*#{1,3}\s+(.*)$/.exec(l))){e.className='h';l=m[1]}
-  else if(/^\s*[•\-\*]\s+/.test(l)){e.className='li';l=l.replace(/^\s*[•\-\*]\s+/,'')}
-  inl(e,l);d.appendChild(e);
+ const d=document.createElement('div');
+ d.className='say';
+
+ String(t??'').split('\n').forEach(l=>{
+  if(!l.trim()){
+   const s=document.createElement('div');
+   s.style.height='6px';
+   d.appendChild(s);
+   return;
+  }
+
+  const e=document.createElement('div');
+  let m;
+
+  if((m=/^\s*#{1,3}\s+(.*)$/.exec(l))){
+   e.className='h';
+   l=m[1];
+  }else if(/^\s*[•\-\*]\s+/.test(l)){
+   e.className='li';
+   l=l.replace(/^\s*[•\-\*]\s+/,'');
+  }
+
+  inl(e,l);
+  d.appendChild(e);
  });
+
  card.appendChild(d);
+ return d;
 }
-// Buttons under an answer: PDF / Picture / Share (or Open / Share for a painted picture).
+
 function acts(o){
  if(o.chat||o.pdfUri)return;
- const r=document.createElement('div');r.className='acts';
- const b=(t,f)=>{const x=document.createElement('button');x.className='chip';x.textContent=t;x.onclick=f;r.appendChild(x)};
- if(o.image){b('🖼️ Open',()=>Android.openLast());b('📤 Share',()=>Android.share())}
- else if(String(o.say||'').length>60){b('📄 PDF',()=>Android.pdf());b('🖼️ Picture',()=>Android.pic());b('📤 Share',()=>Android.share())}
+
+ const r=document.createElement('div');
+ r.className='acts';
+
+ const b=(t,f)=>{
+  const x=document.createElement('button');
+  x.className='chip';
+  x.textContent=t;
+  x.onclick=f;
+  r.appendChild(x);
+ };
+
+ if(o.image){
+  b('🖼️ Open',()=>bridge('openLast'));
+  b('📤 Share',()=>bridge('share'));
+ }else if(String(o.say||'').length>60){
+  b('📄 PDF',()=>bridge('pdf'));
+  b('🖼️ Picture',()=>bridge('pic'));
+  b('📤 Share',()=>bridge('share'));
+ }
+
  if(r.children.length)card.appendChild(r);
 }
+
 function addPdfButton(uri){
  const b=document.createElement('button');
  b.className='chip';
  b.textContent='📄 Open PDF';
- b.onclick=()=>Android.openPdf(uri);
+ b.onclick=()=>bridge('openPdf',uri);
  card.appendChild(b);
 }
+
 function cleanSvg(s){
  try{
   const doc=new DOMParser().parseFromString(String(s),'image/svg+xml');
+
   if(doc.querySelector('parsererror'))return null;
+
   const r=doc.documentElement;
   if(!r||r.localName!=='svg')return null;
-  r.querySelectorAll('script,foreignObject,image,use,a,style,animate,set,iframe,object,embed').forEach(n=>n.remove());
-  [r,...r.querySelectorAll('*')].forEach(n=>[...n.attributes].forEach(a=>{
-   const v=(a.value||'').trim();
-   if(/^on/i.test(a.name)||/^(href|xlink:href)$/i.test(a.name)||/url\\s*\\(/i.test(v))n.removeAttribute(a.name);
-  }));
+
+  r.querySelectorAll(
+   'script,foreignObject,image,use,a,style,animate,set,iframe,object,embed'
+  ).forEach(n=>n.remove());
+
+  [r,...r.querySelectorAll('*')].forEach(n=>{
+   [...n.attributes].forEach(a=>{
+    const v=(a.value||'').trim();
+
+    if(
+     /^on/i.test(a.name)||
+     /^(href|xlink:href)$/i.test(a.name)||
+     /url\s*\(/i.test(v)
+    ){
+     n.removeAttribute(a.name);
+    }
+   });
+  });
+
   if(!r.hasAttribute('viewBox')){
    const w=parseFloat(r.getAttribute('width'))||600;
    const hh=parseFloat(r.getAttribute('height'))||400;
    r.setAttribute('viewBox',`0 0 ${w} ${hh}`);
   }
+
   r.setAttribute('width','100%');
   r.setAttribute('height','auto');
   r.setAttribute('preserveAspectRatio','xMidYMid meet');
   r.setAttribute('role','img');
+
   return document.importNode(r,true);
- }catch(e){return null}
+ }catch(e){
+  console.log("Nemo SVG error:",e);
+  return null;
+ }
 }
-const CPK={H:'#ffffff',C:'#555555',O:'#e02020',N:'#3050f8',S:'#e0c000',Cl:'#1ff01f',Br:'#a62929',F:'#90e050',P:'#ff8000'};
-const RAD={H:.3,C:.5,O:.48,N:.5,S:.6,Cl:.6,Br:.7,F:.45,P:.6};
+
+const CPK={
+ H:'#ffffff',C:'#555555',O:'#e02020',N:'#3050f8',
+ S:'#e0c000',Cl:'#1ff01f',Br:'#a62929',
+ F:'#90e050',P:'#ff8000'
+};
+
+const RAD={
+ H:.3,C:.5,O:.48,N:.5,S:.6,Cl:.6,Br:.7,F:.45,P:.6
+};
 
 function model3d(m){
  if(!window.THREE)return null;
+
  const cv=document.createElement('canvas');
- cv.width=680;cv.height=460;
- const R=new THREE.WebGLRenderer({canvas:cv,alpha:true,antialias:true});
+ cv.width=680;
+ cv.height=460;
+
+ const R=new THREE.WebGLRenderer({
+  canvas:cv,alpha:true,antialias:true
+ });
+
  const S=new THREE.Scene();
  const C=new THREE.PerspectiveCamera(45,680/460,.1,100);
- const G=new THREE.Group();S.add(G);
+ const G=new THREE.Group();
+
+ S.add(G);
  S.add(new THREE.AmbientLight(0xffffff,.7));
+
  const L=new THREE.DirectionalLight(0xffffff,.8);
- L.position.set(3,5,6);S.add(L);
- const mat=c=>new THREE.MeshPhongMaterial({color:c,shininess:80});
- const at=m.atoms||[];
- at.forEach(a=>{
-  const s=new THREE.Mesh(new THREE.SphereGeometry(RAD[a.e]||.5,24,24),mat(CPK[a.e]||'#cc66cc'));
-  s.position.set(a.x||0,a.y||0,a.z||0);G.add(s);
+ L.position.set(3,5,6);
+ S.add(L);
+
+ const mat=c=>new THREE.MeshPhongMaterial({
+  color:c,shininess:80
  });
+
+ const at=m.atoms||[];
+
+ at.forEach(a=>{
+  const s=new THREE.Mesh(
+   new THREE.SphereGeometry(RAD[a.e]||.5,24,24),
+   mat(CPK[a.e]||'#cc66cc')
+  );
+
+  s.position.set(a.x||0,a.y||0,a.z||0);
+  G.add(s);
+ });
+
  (m.bonds||[]).forEach(([i,j])=>{
-  const a=at[i],b=at[j];if(!a||!b)return;
-  const p=new THREE.Vector3(a.x,a.y,a.z);
-  const q=new THREE.Vector3(b.x,b.y,b.z);
+  const a=at[i],b=at[j];
+  if(!a||!b)return;
+
+  const p=new THREE.Vector3(a.x||0,a.y||0,a.z||0);
+  const q=new THREE.Vector3(b.x||0,b.y||0,b.z||0);
   const d=q.clone().sub(p);
-  const cy=new THREE.Mesh(new THREE.CylinderGeometry(.09,.09,d.length(),10),mat('#bbbbbb'));
+
+  const cy=new THREE.Mesh(
+   new THREE.CylinderGeometry(.09,.09,d.length(),10),
+   mat('#bbbbbb')
+  );
+
   cy.position.copy(p.clone().add(q).multiplyScalar(.5));
-  cy.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),d.normalize());
+  cy.quaternion.setFromUnitVectors(
+   new THREE.Vector3(0,1,0),
+   d.clone().normalize()
+  );
+
   G.add(cy);
  });
+
  (m.shapes||[]).forEach(h=>{
   const s=h.s||1;
+
   const g={
    sphere:new THREE.SphereGeometry(s*.6,28,28),
    box:new THREE.BoxGeometry(s,s,s),
@@ -169,147 +303,388 @@ function model3d(m){
    cone:new THREE.ConeGeometry(s*.6,s*1.4,28),
    torus:new THREE.TorusGeometry(s*.6,s*.2,16,40)
   }[h.t]||new THREE.BoxGeometry(s,s,s);
+
   const o=new THREE.Mesh(g,mat(h.c||'#4f7cff'));
-  o.position.set(h.x||0,h.y||0,h.z||0);G.add(o);
+  o.position.set(h.x||0,h.y||0,h.z||0);
+  G.add(o);
  });
+
  const bx=new THREE.Box3().setFromObject(G);
  const ctr=bx.getCenter(new THREE.Vector3());
  const sz=bx.getSize(new THREE.Vector3()).length()||3;
+
  G.children.forEach(o=>o.position.sub(ctr));
  C.position.z=sz*1.25;
+
  let drag=false,lx=0,ly=0;
- cv.onpointerdown=e=>{drag=true;lx=e.clientX;ly=e.clientY;cv.setPointerCapture(e.pointerId)};
+
+ cv.onpointerdown=e=>{
+  drag=true;
+  lx=e.clientX;
+  ly=e.clientY;
+  cv.setPointerCapture(e.pointerId);
+ };
+
  cv.onpointerup=()=>drag=false;
+ cv.onpointercancel=()=>drag=false;
+
  cv.onpointermove=e=>{
   if(drag){
    G.rotation.y+=(e.clientX-lx)*.01;
    G.rotation.x+=(e.clientY-ly)*.01;
-   lx=e.clientX;ly=e.clientY;
+   lx=e.clientX;
+   ly=e.clientY;
   }
  };
+
  cv._fit=()=>{
-  const dpr=window.devicePixelRatio||1,w=cv.clientWidth,h=cv.clientHeight;
+  const dpr=window.devicePixelRatio||1;
+  const w=cv.clientWidth,h=cv.clientHeight;
+
   if(!w||!h)return;
-  R.setSize(w*dpr,h*dpr,false);C.aspect=w/h;C.updateProjectionMatrix();
+
+  R.setPixelRatio(dpr);
+  R.setSize(w,h,false);
+  C.aspect=w/h;
+  C.updateProjectionMatrix();
  };
+
+ let active=true;
+
+ cv._stop=()=>{active=false};
+
  (function loop(){
-  if(!cv.isConnected&&cv.dataset.on)return;
-  cv.dataset.on=1;
+  if(!active)return;
+
+  if(!cv.isConnected){
+   requestAnimationFrame(loop);
+   return;
+  }
+
   if(!drag)G.rotation.y+=.008;
-  R.render(S,C);
+
+  try{
+   R.render(S,C);
+  }catch(e){
+   console.log("3D render error:",e);
+   return;
+  }
+
   requestAnimationFrame(loop);
  })();
+
  return cv;
 }
+
 function quiz(z){
  if(!z||!z.q||!Array.isArray(z.options))return;
- const b=document.createElement('div');b.style.marginTop='10px';
- const q=document.createElement('div');q.style.fontWeight='600';q.textContent=z.q;b.appendChild(q);
+
+ const b=document.createElement('div');
+ b.style.marginTop='10px';
+
+ const q=document.createElement('div');
+ q.style.fontWeight='600';
+ q.textContent=z.q;
+ b.appendChild(q);
+
  z.options.forEach((t,i)=>{
-  const o=document.createElement('button');o.className='opt';
+  const o=document.createElement('button');
+  o.className='opt';
   o.textContent=String.fromCharCode(65+i)+'. '+t;
+
   o.onclick=()=>{
    b.querySelectorAll('.opt').forEach((x,j)=>{
-    x.disabled=true;if(j===z.answer)x.classList.add('ok');
+    x.disabled=true;
+    if(j===z.answer)x.classList.add('ok');
    });
+
    if(i!==z.answer)o.classList.add('no');
-   const e=document.createElement('div');e.className='ex';
+
+   const e=document.createElement('div');
+   e.className='ex';
    e.textContent=(i===z.answer?'Correct! 🎉 ':'Not quite 😅 ')+(z.explain||'');
-   const n=document.createElement('button');n.className='chip';
-   n.textContent='Next question ➜';n.onclick=()=>Android.next();
-   b.append(e,n);rs();
+   const n=document.createElement('button');
+
+   n.className='chip';
+   n.textContent='Next question ➜';
+   n.onclick=()=>bridge('next');
+
+   b.append(e,n);
+   rs();
   };
+
   b.appendChild(o);
  });
+
  card.appendChild(b);
 }
+
 function blk(el){
- const d=document.createElement('div');d.className='blk';
- const b=document.createElement('button');b.className='fsb';
- b.textContent='⤢ Full screen';b.onclick=()=>toggleFs(d,b);
- d.appendChild(b);d.appendChild(el);card.appendChild(d);return d;
+ const d=document.createElement('div');
+ d.className='blk';
+
+ const b=document.createElement('button');
+ b.className='fsb';
+ b.textContent='⤢ Full screen';
+ b.onclick=()=>toggleFs(d,b);
+
+ d.appendChild(b);
+ d.appendChild(el);
+ card.appendChild(d);
+
+ return d;
 }
+
 function toggleFs(d,b){
  const on=!document.body.classList.contains('fs');
- document.body.classList.toggle('fs',on);d.classList.toggle('fsblock',on);
- b.textContent=on?'✕ Exit full screen':'⤢ Full screen';Android.expand(on);
- const fit=()=>{const c=d.querySelector('canvas');if(c&&c._fit)c._fit()};
- setTimeout(fit,150);setTimeout(()=>{fit();if(!on)rs()},450);
+
+ document.body.classList.toggle('fs',on);
+ d.classList.toggle('fsblock',on);
+
+ b.textContent=on?'✕ Exit full screen':'⤢ Full screen';
+
+ bridge('expand',on);
+
+ const fit=()=>{
+  const c=d.querySelector('canvas');
+  if(c&&c._fit)c._fit();
+ };
+
+ setTimeout(fit,150);
+ setTimeout(()=>{
+  fit();
+  if(!on)rs();
+ },450);
 }
+
 function addChat(){
- const r=document.createElement('form');r.className='chatrow';
+ const r=document.createElement('form');
+ r.className='chatrow';
+
  const i=document.createElement('input');
- i.type='text';i.readOnly=false;i.disabled=false;i.tabIndex=0;
- i.placeholder='Continue chatting with Nemo…';i.autocomplete='off';
+ i.type='text';
+ i.readOnly=false;
+ i.disabled=false;
+ i.tabIndex=0;
+ i.placeholder='Continue chatting with Nemo…';
+ i.autocomplete='off';
  i.setAttribute('aria-label','Continue chatting with Nemo');
+
+ const enable=()=>{
+  bridge('enableInput');
+ };
+
  i.addEventListener('pointerdown',e=>{
   e.stopPropagation();
-  try{if(window.Android&&Android.enableInput)Android.enableInput()}catch(_){}
+  enable();
  });
+
  i.addEventListener('touchstart',e=>{
   e.stopPropagation();
-  try{if(window.Android&&Android.enableInput)Android.enableInput()}catch(_){}
+  enable();
  },{passive:true});
+
  const b=document.createElement('button');
- b.type='submit';b.textContent='➤';b.setAttribute('aria-label','Send message');
+ b.type='submit';
+ b.textContent='➤';
+ b.setAttribute('aria-label','Send message');
+
  r.append(i,b);
+
  r.onsubmit=e=>{
-  e.preventDefault();const t=i.value.trim();
-  if(t){i.value='';if(window.Android&&Android.ask)Android.ask(t)}
+  e.preventDefault();
+
+  const t=i.value.trim();
+
+  if(t){
+   i.value='';
+   bridge('ask',t);
+  }
  };
+
  card.appendChild(r);
 }
+
 function show(q,o){
- document.body.classList.remove('fs');
- card.innerHTML='<div class="x" onclick="Android.close()">✕</div>';
- if(o.thinking){
+ try{
+  o=o||{};
+
+  document.body.classList.remove('fs');
+
+  card.innerHTML='';
+
+  const close=document.createElement('div');
+  close.className='x';
+  close.textContent='✕';
+  close.onclick=()=>bridge('close');
+  card.appendChild(close);
+
+  if(o.thinking){
+   if(q)add('“'+q+'”','q');
+
+   const d=document.createElement('div');
+   d.className='dots';
+   d.innerHTML='<span></span><span></span><span></span>';
+   card.appendChild(d);
+
+   rs();
+   return;
+  }
+
   if(q)add('“'+q+'”','q');
-  card.insertAdjacentHTML('beforeend','<div class="dots"><span></span><span></span><span></span></div>');
-  rs();return;
- }
- if(q)add('“'+q+'”','q');
- if(o.image){const im=document.createElement('img');im.className='pic';im.onload=rs;im.src='data:'+(o.mime||'image/jpeg')+';base64,'+o.image;blk(im)}
- rich(o.say||'');
 
- // New feature: show a PDF button only when the Android code supplies a URI.
- if(o.pdfUri)addPdfButton(o.pdfUri);
+  if(o.image){
+   const im=document.createElement('img');
+   im.className='pic';
+   im.onload=rs;
+   im.onerror=()=>add('Image could not be displayed.','say');
+   im.src='data:'+(o.mime||'image/jpeg')+';base64,'+o.image;
+   blk(im);
+  }
 
- const t=o.table;
- if(t&&Array.isArray(t.headers)&&Array.isArray(t.rows)){
-  const tb=document.createElement('table');
-  tb.innerHTML='<thead><tr></tr></thead><tbody></tbody>';
-  t.headers.forEach(h=>{
-   const e=document.createElement('th');e.textContent=h;tb.querySelector('tr').appendChild(e);
-  });
-  t.rows.forEach(r=>{
-   const tr=document.createElement('tr');
-   [].concat(r).forEach(v=>{
-    const e=document.createElement('td');e.textContent=v;tr.appendChild(e);
+  if(o.say!==undefined&&o.say!==null&&String(o.say).length){
+   rich(String(o.say));
+  }else if(!o.image&&!o.table&&!o.svg&&!o.model3d&&!o.quiz&&!o.pdfUri){
+   add('Nemo received an empty answer. Please try asking again.','say');
+  }
+
+  if(o.pdfUri)addPdfButton(o.pdfUri);
+
+  const t=o.table;
+
+  if(t&&Array.isArray(t.headers)&&Array.isArray(t.rows)){
+   const tb=document.createElement('table');
+   tb.innerHTML='<thead><tr></tr></thead><tbody></tbody>';
+
+   t.headers.forEach(h=>{
+    const e=document.createElement('th');
+    e.textContent=String(h);
+    tb.querySelector('tr').appendChild(e);
    });
-   tb.querySelector('tbody').appendChild(tr);
-  });
-  blk(tb);
+
+   t.rows.forEach(r=>{
+    const tr=document.createElement('tr');
+
+    [].concat(r).forEach(v=>{
+     const e=document.createElement('td');
+     e.textContent=String(v??'');
+     tr.appendChild(e);
+    });
+
+    tb.querySelector('tbody').appendChild(tr);
+   });
+
+   blk(tb);
+  }
+
+  if(typeof o.svg==='string'&&o.svg.trim()){
+   const s=cleanSvg(o.svg);
+
+   if(s){
+    blk(s);
+   }else{
+    add('⚠️ Nemo could not render this diagram. Please ask it to redraw the diagram.','say');
+   }
+  }
+
+  if(o.model3d){
+   try{
+    const c=model3d(o.model3d);
+    if(c)blk(c);
+   }catch(e){
+    console.log("3D error:",e);
+    add('3D model could not be displayed.','say');
+   }
+  }
+
+  quiz(o.quiz);
+
+  if(!o.err&&!o.quiz)acts(o);
+
+  addChat();
+
+  window.scrollTo(0,0);
+  rs();
+
+ }catch(e){
+  console.log("Nemo answer display error:",e);
+
+  card.innerHTML='';
+  add('Nemo could not display this answer. Please try again.','say');
+  addChat();
+  rs();
  }
- if(typeof o.svg==='string'&&o.svg.trim()){const s=cleanSvg(o.svg);if(s)blk(s);else add('⚠️ Nemo received a diagram but could not render its SVG. Please ask it to redraw the diagram.','say')}
- if(o.model3d){try{const c=model3d(o.model3d);c&&blk(c)}catch(e){}}
- quiz(o.quiz);
- if(!o.err&&!o.quiz)acts(o);
- addChat();window.scrollTo(0,0);rs();
 }
+
 function showHistory(items){
- card.innerHTML='<div class="x" onclick="Android.close()">✕</div><div class="ht">Previous conversation</div>';
- if(!items.length){
-  add('No earlier chats yet, vats 😊','say');addChat();rs();return;
+ try{
+  card.innerHTML='';
+
+  const close=document.createElement('div');
+  close.className='x';
+  close.textContent='✕';
+  close.onclick=()=>bridge('close');
+  card.appendChild(close);
+
+  const title=document.createElement('div');
+  title.className='ht';
+  title.textContent='Previous conversation';
+  card.appendChild(title);
+
+  if(!items||!items.length){
+   add('No earlier chats yet.','say');
+   addChat();
+   rs();
+   return;
+  }
+
+  items.forEach(o=>{
+   const d=document.createElement('div');
+   d.className='hd';
+   d.textContent=new Date(o.t).toLocaleString(
+    [],
+    {day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}
+   );
+   card.appendChild(d);
+
+   const q=document.createElement('div');
+   q.className='hq';
+   q.textContent=o.q||'';
+   card.appendChild(q);
+
+   const a=document.createElement('div');
+   a.className='ha';
+   a.textContent=o.a||'';
+   card.appendChild(a);
+  });
+
+  addChat();
+  rs();
+
+  setTimeout(()=>{
+   window.scrollTo(0,document.body.scrollHeight);
+  },350);
+
+ }catch(e){
+  console.log("Nemo history error:",e);
+  card.innerHTML='';
+  add('Unable to display chat history.','say');
+  rs();
  }
- items.forEach(o=>{
-  const d=document.createElement('div');d.className='hd';
-  d.textContent=new Date(o.t).toLocaleString([],{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'});
-  card.appendChild(d);
-  const q=document.createElement('div');q.className='hq';q.textContent=o.q;card.appendChild(q);
-  const a=document.createElement('div');a.className='ha';a.textContent=o.a;card.appendChild(a);
- });
- addChat();rs();setTimeout(()=>window.scrollTo(0,document.body.scrollHeight),350);
 }
+
+window.setup=setup;
+window.rs=rs;
+window.show=show;
+window.showHistory=showHistory;
+
+window.addEventListener('error',e=>{
+ console.log("Nemo JavaScript error:",e.message);
+});
+
+window.addEventListener('unhandledrejection',e=>{
+ console.log("Nemo promise error:",e.reason);
+});
 </script>
 </body>
 </html>
