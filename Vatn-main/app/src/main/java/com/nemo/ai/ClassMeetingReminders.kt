@@ -15,11 +15,9 @@ import java.util.Calendar
 import org.json.JSONObject
 
 object ClassMeetingReminders {
-
     private const val PREFS = "nemo_class_meetings"
     private const val CHANNEL = "nemo_meeting_reminders"
     private const val ACTION_FIRE = "com.nemo.ai.CLASS_MEETING_FIRE"
-
     private const val EXTRA_ID = "meeting_id"
     private const val EXTRA_TITLE = "meeting_title"
     private const val EXTRA_PLATFORM = "meeting_platform"
@@ -86,7 +84,6 @@ object ClassMeetingReminders {
     }
 
     fun cancel(context: Context, id: Int) {
-
         val prefs =
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -161,19 +158,15 @@ object ClassMeetingReminders {
             context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
         return try {
-
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                 !alarmManager.canScheduleExactAlarms()
             ) {
-
                 alarmManager.setAndAllowWhileIdle(
                     AlarmManager.RTC_WAKEUP,
                     next.timeInMillis,
                     pending
                 )
-
             } else {
-
                 alarmManager.setExactAndAllowWhileIdle(
                     AlarmManager.RTC_WAKEUP,
                     next.timeInMillis,
@@ -182,7 +175,6 @@ object ClassMeetingReminders {
             }
 
             true
-
         } catch (_: SecurityException) {
             false
         }
@@ -206,7 +198,6 @@ object ClassMeetingReminders {
             } else {
                 "https://meet.google.com"
             }
-
             Intent(Intent.ACTION_VIEW, Uri.parse(home))
         }.apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -240,7 +231,7 @@ object ClassMeetingReminders {
 
                 setContentIntent(openPending)
                 setAutoCancel(true)
-                priority = Notification.PRIORITY_HIGH
+                setPriority(Notification.PRIORITY_HIGH)
 
             }.build()
 
@@ -280,7 +271,6 @@ object ClassMeetingReminders {
         prefs.all.forEach { (key, value) ->
 
             if (key.startsWith("class_") && value is String) {
-
                 runCatching {
                     scheduleNext(context, JSONObject(value))
                 }
@@ -309,10 +299,7 @@ object ClassMeetingReminders {
 
         val data = JSONObject().apply {
             put("id", id)
-            put(
-                "title",
-                title
-            )
+            put("title", title)
             put(
                 "day",
                 intent.getIntExtra(EXTRA_DAY, Calendar.MONDAY)
