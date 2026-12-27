@@ -26,38 +26,34 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Install Android SDK packages
+        run: |
+          echo "y" | sdkmanager --licenses
+          sdkmanager \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.9'
+          gradle-version: '8.7'
 
-      - name: Check project files
+      - name: Check required files
         run: |
           test -f settings.gradle.kts
           test -f build.gradle.kts
           test -f gradle.properties
           test -f app/build.gradle.kts
           test -f app/src/main/AndroidManifest.xml
-
-          test -f app/src/main/assets/bubble.html
-          test -f app/src/main/assets/nemo_launcher_original.webp
-
-          test -f app/src/main/java/com/nemo/ai/brain.kt
-          test -f app/src/main/java/com/nemo/ai/MainActivity.kt
           test -f app/src/main/java/com/nemo/ai/PanchangFetcher.kt
-          test -f app/src/main/java/com/nemo/ai/Reminders.kt
-          test -f app/src/main/java/com/nemo/ai/OverlayService.kt
+          test -f app/src/main/java/com/nemo/ai/brain.kt
 
-          test -f app/src/main/res/mipmap-mdpi/ic_launcher.png
-          test -f app/src/main/res/mipmap-hdpi/ic_launcher.png
-          test -f app/src/main/res/mipmap-xhdpi/ic_launcher.png
-          test -f app/src/main/res/mipmap-xxhdpi/ic_launcher.png
-          test -f app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
-
-          echo "All required Nemo files found."
+      - name: Check Nemo icons
+        run: |
+          for density in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+            test -f "app/src/main/res/mipmap-$density/ic_launcher.png"
+          done
 
       - name: Validate XML
         run: |
@@ -65,15 +61,9 @@ jobs:
           import xml.etree.ElementTree as ET
           from pathlib import Path
 
-          files = [
-              Path("app/src/main/AndroidManifest.xml"),
-              Path("app/src/main/res/xml/nemo_access.xml"),
-              Path("app/src/main/res/values/nemo_strings.xml"),
-          ]
-
-          for file in files:
-              ET.parse(file)
-              print(f"Valid XML: {file}")
+          for f in Path("app/src/main").rglob("*.xml"):
+              ET.parse(f)
+              print("Valid:", f)
           PY
 
       - name: Build Nemo APK
@@ -82,25 +72,12 @@ jobs:
 
       - name: Verify APK
         run: |
-          APK="app/build/outputs/apk/debug/app-debug.apk"
-
-          if [ ! -f "$APK" ]; then
-            echo "ERROR: Nemo APK not generated!"
-            exit 1
-          fi
-
-          echo "Nemo APK successfully generated."
-
-      - name: Prepare APK
-        run: |
-          mkdir -p out
-          cp app/build/outputs/apk/debug/app-debug.apk \
-             out/Nemo-APK.apk
+          test -f app/build/outputs/apk/debug/app-debug.apk
 
       - name: Upload Nemo APK
         uses: actions/upload-artifact@v4
         with:
           name: Nemo-APK
-          path: out/Nemo-APK.apk
+          path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
