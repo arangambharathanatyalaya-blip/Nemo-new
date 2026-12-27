@@ -19,3 +19,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "Vatn"
 include(":app")
+
+project(":app").projectDir = file("Vatn-main/app")
