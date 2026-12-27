@@ -707,57 +707,67 @@ class OverlayService : Service() {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun ensureBubble() {
-        if (bubble != null) return
+private fun ensureBubble() {
+    if (bubble != null) return
 
-        val s = screen()
-        val w = min((340 * dp).toInt(), s.x - (24 * dp).toInt())
+    val s = screen()
+    val w = min((340 * dp).toInt(), s.x - (24 * dp).toInt())
 
-        bubbleW = w
-        lastH = (160 * dp).toInt()
+    bubbleW = w
+    lastH = (160 * dp).toInt()
+    webReady = false
 
-        val wv = WebView(this).apply {
-            setBackgroundColor(Color.TRANSPARENT)
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            addJavascriptInterface(Bridge(), "Android")
+    val wv = WebView(this)
+    web = wv
 
-            webViewClient = object : WebViewClient() {
-                override fun onPageFinished(v: WebView?, u: String?) {
-                    webReady = true
-                    web?.evaluateJavascript(
-                        "setup('${hex(ball.tint)}',${dark()})",
-                        null
-                    )
-                    pending.forEach {
-                        web?.evaluateJavascript(it, null)
-                    }
-                    pending.clear()
+    bubble = FrameLayout(this).apply {
+        addView(wv, FrameLayout.LayoutParams(-1, -1))
+    }
+
+    bubbleLp = WindowManager.LayoutParams(
+        w,
+        lastH,
+        TYPE,
+        FL or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+        PixelFormat.TRANSLUCENT
+    ).apply {
+        gravity = Gravity.TOP or Gravity.START
+        softInputMode =
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+            WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+    }
+
+    wv.setBackgroundColor(Color.TRANSPARENT)
+    wv.settings.javaScriptEnabled = true
+    wv.settings.domStorageEnabled = true
+    wv.addJavascriptInterface(Bridge(), "Android")
+
+    wv.webViewClient = object : WebViewClient() {
+        override fun onPageFinished(view: WebView?, url: String?) {
+            if (view !== web) return
+
+            webReady = true
+
+            try {
+                wv.evaluateJavascript(
+                    "setup('${hex(ball.tint)}',${dark()})",
+                    null
+                )
+
+                val commands = pending.toList()
+                pending.clear()
+
+                commands.forEach {
+                    wv.evaluateJavascript(it, null)
                 }
+            } catch (_: Exception) {
+                webReady = false
             }
-
-            loadUrl("file:///android_asset/bubble.html")
-        }
-
-        web = wv
-
-        bubble = FrameLayout(this).apply {
-            addView(wv, FrameLayout.LayoutParams(-1, -1))
-        }
-
-        bubbleLp = WindowManager.LayoutParams(
-            w,
-            (160 * dp).toInt(),
-            TYPE,
-            FL or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            softInputMode =
-                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
-                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
         }
     }
+
+    wv.loadUrl("file:///android_asset/bubble.html")
+}
 
     private fun enableBubbleInput() {
         val lp = bubbleLp ?: return
