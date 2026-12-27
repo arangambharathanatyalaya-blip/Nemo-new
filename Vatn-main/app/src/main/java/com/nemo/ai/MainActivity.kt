@@ -3,6 +3,7 @@ package com.nemo.ai
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -11,6 +12,9 @@ import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
 import android.widget.*
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : Activity() {
 
@@ -65,11 +69,9 @@ class MainActivity : Activity() {
             override fun afterTextChanged(s: android.text.Editable?) {
                 prefs.edit().putString("apiKey", s.toString().trim()).apply()
             }
-
             override fun beforeTextChanged(
                 s: CharSequence?, a: Int, c: Int, n: Int
             ) {}
-
             override fun onTextChanged(
                 s: CharSequence?, a: Int, before: Int, count: Int
             ) {}
@@ -88,11 +90,9 @@ class MainActivity : Activity() {
             override fun afterTextChanged(s: android.text.Editable?) {
                 prefs.edit().putString("geminiKey", s.toString().trim()).apply()
             }
-
             override fun beforeTextChanged(
                 s: CharSequence?, a: Int, c: Int, n: Int
             ) {}
-
             override fun onTextChanged(
                 s: CharSequence?, a: Int, before: Int, count: Int
             ) {}
@@ -113,11 +113,10 @@ class MainActivity : Activity() {
             )
         })
 
-        root.addView(btn("2. Allow notifications (required for reminders) & microphone") {
+        root.addView(btn("2. Allow notifications & microphone") {
             val permissions = mutableListOf<String>()
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
-                checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
                 PackageManager.PERMISSION_GRANTED
             ) {
                 permissions.add(Manifest.permission.RECORD_AUDIO)
@@ -137,6 +136,18 @@ class MainActivity : Activity() {
             }
         })
 
+        // Google Calendar connection
+        root.addView(btn("📅 Connect Google Calendar") {
+            if (NemoCalendar.hasPermission(this)) {
+                showCalendarEvents()
+            } else {
+                requestPermissions(
+                    arrayOf(Manifest.permission.READ_CALENDAR),
+                    3
+                )
+            }
+        })
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             root.addView(btn("Allow precise class reminders") {
                 try {
@@ -144,7 +155,7 @@ class MainActivity : Activity() {
                         getSystemService(android.app.AlarmManager::class.java)
 
                     if (alarmManager == null) {
-                        toast("Alarm service is unavailable on this device")
+                        toast("Alarm service is unavailable")
                     } else if (alarmManager.canScheduleExactAlarms()) {
                         toast("Precise reminders are already allowed")
                     } else {
@@ -155,8 +166,15 @@ class MainActivity : Activity() {
                         startActivity(request)
                     }
                 } catch (e: Exception) {
-                    android.util.Log.e("Nemo", "Could not open exact-alarm permission", e)
-                    toast("Could not open alarm permission. Open Settings > Apps > Special access > Alarms and reminders.")
+                    android.util.Log.e(
+                        "Nemo",
+                        "Could not open exact-alarm permission",
+                        e
+                    )
+                    toast(
+                        "Open Settings > Apps > Special access > " +
+                            "Alarms and reminders."
+                    )
                 }
             })
         }
@@ -168,7 +186,6 @@ class MainActivity : Activity() {
                 .putString("geminiKey", key2.text.toString().trim())
                 .apply()
 
-            // Refresh Vedantu classes after saving the API key.
             if (Cfg.get(this, "classrem") != "off") {
                 Reminders.refreshClassesNow(applicationContext)
             }
@@ -254,7 +271,6 @@ class MainActivity : Activity() {
             )
         })
 
-        // Android 13+ notification permission.
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED &&
@@ -269,6 +285,85 @@ class MainActivity : Activity() {
                 2
             )
         }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(
+            requestCode,
+            permissions,
+            grantResults
+        )
+
+        if (requestCode == 3) {
+            if (grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            ) {
+                showCalendarEvents()
+            } else {
+                toast("Calendar permission was not granted")
+            }
+        }
+    }
+
+    private fun showCalendarEvents() {
+        if (!NemoCalendar.hasPermission(this)) {
+            toast("Please allow calendar access first")
+            return
+        }
+
+        val events = try {
+            NemoCalendar.getUpcomingEvents(this, 7)
+        } catch (e: Exception) {
+            android.util.Log.e("Nemo", "Calendar read failed", e)
+            toast("Could not read calendar events")
+            return
+        }
+
+        if (events.isEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle("Nemo Calendar")
+                .setMessage(
+                    "No upcoming events were found in the next 7 days.\n\n" +
+                        "Check that your Google Calendar is synced " +
+                        "with this tablet."
+                )
+                .setPositiveButton("OK", null)
+                .show()
+            return
+        }
+
+        val formatter = SimpleDateFormat(
+            "EEE, dd MMM • hh:mm a",
+            Locale.getDefault()
+        )
+
+        val message = events.joinToString("\n\n") { event ->
+            buildString {
+                append(event.title)
+                append("\n")
+                append(formatter.format(Date(event.startTime)))
+
+                if (event.location.isNotBlank()) {
+                    append("\nLocation: ")
+                    append(event.location)
+                }
+
+                if (event.meetingLink.isNotBlank()) {
+                    append("\nMeeting link: ")
+                    append(event.meetingLink)
+                }
+            }
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("Upcoming calendar events")
+            .setMessage(message)
+            .setPositiveButton("OK", null)
+            .show()
     }
 
     private fun toast(message: String) {
