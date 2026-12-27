@@ -871,13 +871,36 @@ class NemoAlarmReceiver : BroadcastReceiver() {
 }
 
 /** Alarms are lost when the phone restarts or the app updates: set them again. */
+
+/** Restore all Nemo reminders after phone restart or app update. */
 class BootReceiver : BroadcastReceiver() {
+
     override fun onReceive(c: Context, i: Intent) {
-        try { Reminders.rearm(c) } catch (_: Exception) {}
+
+        // Restore existing Nemo reminders.
+        try {
+            Reminders.rearm(c)
+        } catch (e: Exception) {
+            android.util.Log.e(
+                "NemoBoot",
+                "Could not restore existing reminders",
+                e
+            )
+        }
+
+        // Restore saved weekly class meeting reminders.
+        try {
+            ClassMeetingReminders.rearmSaved(c)
+        } catch (e: Exception) {
+            android.util.Log.e(
+                "NemoBoot",
+                "Could not restore weekly class reminders",
+                e
+            )
+        }
     }
 }
 
-/** Short-lived foreground service that does the daily job (it needs the network for about a minute). */
 class BriefService : Service() {
     private val h = Handler(Looper.getMainLooper())
 
