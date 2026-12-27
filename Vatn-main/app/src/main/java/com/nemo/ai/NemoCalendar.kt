@@ -5,9 +5,8 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.database.Cursor
-import android.provider.CalendarContract
 import android.net.Uri
-import androidx.core.content.ContextCompat
+import android.provider.CalendarContract
 import java.util.Calendar
 
 data class NemoCalendarEvent(
@@ -24,8 +23,7 @@ data class NemoCalendarEvent(
 object NemoCalendar {
 
     fun hasPermission(context: Context): Boolean {
-        return ContextCompat.checkSelfPermission(
-            context,
+        return context.checkSelfPermission(
             Manifest.permission.READ_CALENDAR
         ) == PackageManager.PERMISSION_GRANTED
     }
@@ -71,52 +69,76 @@ object NemoCalendar {
             )
 
             cursor?.use {
+
                 val idCol = it.getColumnIndex(
                     CalendarContract.Instances.EVENT_ID
                 )
+
                 val titleCol = it.getColumnIndex(
                     CalendarContract.Instances.TITLE
                 )
+
                 val beginCol = it.getColumnIndex(
                     CalendarContract.Instances.BEGIN
                 )
+
                 val endCol = it.getColumnIndex(
                     CalendarContract.Instances.END
                 )
+
                 val allDayCol = it.getColumnIndex(
                     CalendarContract.Instances.ALL_DAY
                 )
+
                 val locationCol = it.getColumnIndex(
                     CalendarContract.Instances.EVENT_LOCATION
                 )
+
                 val descriptionCol = it.getColumnIndex(
                     CalendarContract.Instances.DESCRIPTION
                 )
 
                 while (it.moveToNext()) {
-                    val title = if (titleCol >= 0)
+
+                    val title = if (titleCol >= 0) {
                         it.getString(titleCol) ?: "Untitled event"
-                    else "Untitled event"
+                    } else {
+                        "Untitled event"
+                    }
 
-                    val location = if (locationCol >= 0)
+                    val location = if (locationCol >= 0) {
                         it.getString(locationCol) ?: ""
-                    else ""
+                    } else {
+                        ""
+                    }
 
-                    val description = if (descriptionCol >= 0)
+                    val description = if (descriptionCol >= 0) {
                         it.getString(descriptionCol) ?: ""
-                    else ""
+                    } else {
+                        ""
+                    }
 
                     val combinedText = "$location\n$description"
                     val link = findMeetingLink(combinedText)
 
                     events.add(
                         NemoCalendarEvent(
-                            id = if (idCol >= 0) it.getLong(idCol) else 0L,
+                            id = if (idCol >= 0) {
+                                it.getLong(idCol)
+                            } else {
+                                0L
+                            },
                             title = title,
-                            startTime = if (beginCol >= 0)
-                                it.getLong(beginCol) else 0L,
-                            endTime = if (endCol >= 0)
-                                it.getLong(endCol) else 0L,
+                            startTime = if (beginCol >= 0) {
+                                it.getLong(beginCol)
+                            } else {
+                                0L
+                            },
+                            endTime = if (endCol >= 0) {
+                                it.getLong(endCol)
+                            } else {
+                                0L
+                            },
                             allDay = allDayCol >= 0 &&
                                 it.getInt(allDayCol) == 1,
                             location = location,
@@ -126,6 +148,7 @@ object NemoCalendar {
                     )
                 }
             }
+
         } catch (_: SecurityException) {
             return emptyList()
         } catch (_: Exception) {
@@ -136,16 +159,21 @@ object NemoCalendar {
     }
 
     private fun findMeetingLink(text: String): String {
+
         val regex = Regex("""https?://[^\s<>"']+""")
 
         for (match in regex.findAll(text)) {
-            val link = match.value.trimEnd('.', ',', ';', ')', ']', '}')
+
+            val link = match.value.trimEnd(
+                '.', ',', ';', ')', ']', '}'
+            )
 
             val host = runCatching {
                 Uri.parse(link).host?.lowercase()
             }.getOrNull() ?: continue
 
             val isMeet = host == "meet.google.com"
+
             val isZoom = host == "zoom.us" ||
                 host.endsWith(".zoom.us") ||
                 host == "zoom.com" ||
