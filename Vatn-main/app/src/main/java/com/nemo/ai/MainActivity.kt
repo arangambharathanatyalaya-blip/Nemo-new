@@ -4,6 +4,7 @@ package com.nemo.ai
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.TimePickerDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -13,6 +14,7 @@ import android.provider.Settings
 import android.text.InputType
 import android.widget.*
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -24,6 +26,7 @@ class MainActivity : Activity() {
         try {
             Reminders.rearm(applicationContext)
             Reminders.refreshClassesNow(applicationContext)
+            ClassMeetingReminders.rearmSaved(applicationContext)
         } catch (_: Exception) {}
 
         val dp = resources.displayMetrics.density
@@ -69,9 +72,11 @@ class MainActivity : Activity() {
             override fun afterTextChanged(s: android.text.Editable?) {
                 prefs.edit().putString("apiKey", s.toString().trim()).apply()
             }
+
             override fun beforeTextChanged(
                 s: CharSequence?, a: Int, c: Int, n: Int
             ) {}
+
             override fun onTextChanged(
                 s: CharSequence?, a: Int, before: Int, count: Int
             ) {}
@@ -90,9 +95,11 @@ class MainActivity : Activity() {
             override fun afterTextChanged(s: android.text.Editable?) {
                 prefs.edit().putString("geminiKey", s.toString().trim()).apply()
             }
+
             override fun beforeTextChanged(
                 s: CharSequence?, a: Int, c: Int, n: Int
             ) {}
+
             override fun onTextChanged(
                 s: CharSequence?, a: Int, before: Int, count: Int
             ) {}
@@ -146,6 +153,11 @@ class MainActivity : Activity() {
                     3
                 )
             }
+        })
+
+        // Weekly class reminder setup
+        root.addView(btn("📚 Add a weekly class reminder") {
+            showWeeklyClassDialog()
         })
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -287,6 +299,159 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun showWeeklyClassDialog() {
+
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(40, 20, 40, 10)
+        }
+
+        val className = EditText(this).apply {
+            hint = "Class name (example: Physics)"
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        }
+
+        val days = arrayOf(
+            "Sunday",
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday"
+        )
+
+        val daySpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                days
+            )
+        }
+
+        val platforms = arrayOf("Google Meet", "Zoom")
+
+        val platformSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                platforms
+            )
+        }
+
+        val meetingLink = EditText(this).apply {
+            hint = "Meeting link (optional)"
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_VARIATION_URI
+        }
+
+        val timeButton = Button(this).apply {
+            text = "Choose class time"
+        }
+
+        var selectedHour = 18
+        var selectedMinute = 0
+
+        timeButton.setOnClickListener {
+            TimePickerDialog(
+                this@MainActivity,
+                { _, hour, minute ->
+                    selectedHour = hour
+                    selectedMinute = minute
+
+                    val display = Calendar.getInstance().apply {
+                        set(Calendar.HOUR_OF_DAY, hour)
+                        set(Calendar.MINUTE, minute)
+                    }
+
+                    timeButton.text = SimpleDateFormat(
+                        "hh:mm a",
+                        Locale.getDefault()
+                    ).format(display.time)
+                },
+                selectedHour,
+                selectedMinute,
+                false
+            ).show()
+        }
+
+        layout.addView(className)
+        layout.addView(TextView(this).apply {
+            text = "Class day"
+        })
+        layout.addView(daySpinner)
+        layout.addView(TextView(this).apply {
+            text = "Class platform"
+        })
+        layout.addView(platformSpinner)
+        layout.addView(timeButton)
+        layout.addView(meetingLink)
+
+        AlertDialog.Builder(this)
+            .setTitle("Add weekly class")
+            .setView(layout)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save reminder", null)
+            .create()
+            .apply {
+                setOnShowListener {
+                    getButton(AlertDialog.BUTTON_POSITIVE)
+                        .setOnClickListener {
+
+                            val name = className.text.toString().trim()
+                            val link = meetingLink.text.toString().trim()
+
+                            if (name.isBlank()) {
+                                className.error = "Enter the class name"
+                                return@setOnClickListener
+                            }
+
+                            val day =
+                                daySpinner.selectedItemPosition +
+                                    Calendar.SUNDAY
+
+                            val platform =
+                                platformSpinner.selectedItem.toString()
+
+                            val meetingPrefs =
+                                getSharedPreferences(
+                                    "nemo_class_meetings",
+                                    MODE_PRIVATE
+                                )
+
+                            val id = meetingPrefs.getInt("next_id", 1001)
+
+                            val saved = ClassMeetingReminders.scheduleWeekly(
+                                applicationContext,
+                                id,
+                                name,
+                                day,
+                                selectedHour,
+                                selectedMinute,
+                                platform,
+                                link
+                            )
+
+                            if (saved) {
+                                meetingPrefs.edit()
+                                    .putInt("next_id", id + 1)
+                                    .apply()
+
+                                toast("Weekly $name reminder saved")
+                                dismiss()
+                            } else {
+                                toast(
+                                    "Could not schedule reminder. " +
+                                        "Please check the time and alarm permission."
+                                )
+                            }
+                        }
+                }
+                show()
+            }
+    }
+
     override fun onRequestPermissionsResult(
         requestCode: Int,
         permissions: Array<out String>,
@@ -310,6 +475,7 @@ class MainActivity : Activity() {
     }
 
     private fun showCalendarEvents() {
+
         if (!NemoCalendar.hasPermission(this)) {
             toast("Please allow calendar access first")
             return
