@@ -2,7 +2,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Existing permissions -->
+    <!-- Permissions -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.INTERNET" />
@@ -17,6 +17,9 @@
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+
+    <!-- NEW: Read Google Calendar events -->
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
 
     <!-- Speech recognition visibility -->
     <queries>
@@ -71,7 +74,7 @@
             android:exported="false"
             android:excludeFromRecents="true" />
 
-        <!-- Existing Nemo reminders -->
+        <!-- Existing Nemo alarm receiver -->
         <receiver
             android:name=".NemoAlarmReceiver"
             android:exported="false" />
@@ -99,31 +102,24 @@
 
         </receiver>
 
-        <!-- NEW: Google Meet and Zoom class reminders -->
+        <!-- NEW: Meet and Zoom reminders -->
         <receiver
             android:name=".ClassMeetingReminderReceiver"
-            android:enabled="true"
-            android:exported="true">
+            android:exported="false" />
 
-            <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-            </intent-filter>
-
-        </receiver>
-
-        <!-- Morning brief service -->
+        <!-- Existing morning brief service -->
         <service
             android:name=".BriefService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
-        <!-- Floating Nemo assistant -->
+        <!-- Existing floating Nemo service -->
         <service
             android:name=".OverlayService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
-        <!-- Nemo accessibility service -->
+        <!-- Existing accessibility service -->
         <service
             android:name=".NemoAccess"
             android:exported="true"
