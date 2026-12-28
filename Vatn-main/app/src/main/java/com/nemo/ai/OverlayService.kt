@@ -1114,106 +1114,185 @@ private fun ensureBubble() {
         }.start()
     }
 
-    // ---------- chat requests ----------
+    // ---------- chat requests ----------//
+   
+private fun ask(text: String) {
+    if (text.isBlank()) return
 
-    private fun ask(text: String) {
-        if (text.isBlank()) return
+    val trimmed = text.trim()
 
-        val trimmed = text.trim()
-
-        // Device navigation and interaction commands are handled locally, without an AI round trip.
-        DeviceControl.handle(this, trimmed)?.let { message ->
-            render(text, JSONObject().put("say", message))
-            speak(message)
-            return
-        }
-
-        // Open installed apps directly for typed and recognized voice commands.
-        // Normal chat continues through the existing handlers below.
-        AppLauncher.handleCommand(this, trimmed)?.let { message ->
-            render(text, JSONObject().put("say", message))
-            speak(message)
-            return
-        }
-
-        // PDF requests are handled inside the existing floating chat.
-        if (isPdfRequest(trimmed)) {
-            createPdfFromChat(trimmed)
-            return
-        }
-
-        // Topic tasks are saved locally and reminded even if the AI service is offline.
-        TaskManager.handle(this, text)?.let { (show, say) ->
-            render(text, JSONObject().put("say", show).put("err", true))
-            speak(say)
-            return
-        }
-
-        // One-time class reminders created directly in Nemo chat.
-        ChatClassReminders.handle(this, trimmed)?.let { message ->
-            render(text, JSONObject().put("say", message).put("err", true))
-            speak(message)
-            return
-        }
-
-        // Morning brief / class / Tiruppavai / festival reminders by voice.
-        Reminders.command(this, text)?.let { (show, say) ->
-            render(text, JSONObject().put("say", show).put("err", true))
-            speak(say)
-            return
-        }
-
-        // Settings by voice (study/chill mode, call me, emojis, ...) and long-term memory.
-        Cmd.handle(this, text)?.let { (show, say) ->
-            render(text, JSONObject().put("say", show).put("err", true))
-            speak(say)
-            return
-        }
-
-        Mem.handle(this, text)?.let {
-            render(text, JSONObject().put("say", it).put("err", true))
-            speak(it)
-            return
-        }
-
-        if (ClassSchedule.wantsLogin(text)) {
-            render(text, JSONObject().put("say", "# 🔑 Vedantu login\n• Log in on the page that opens, then tap **Done**\n• After that just ask me about your classes 😎").put("err", true))
-            speak("Log in to Vedantu, then tap done.")
-            ClassSchedule.openLogin(this)
-            return
-        }
-        if (ClassSchedule.wants(text)) {
-            if (busy) return
-            askClasses(text)
-            return
-        }
-
-        if (Notices.wants(text)) {
-            if (busy) return
-            askNotices(text)
-            return
-        }
-
-        if (handleTimerCommand(text)) return
-
-        ClockTalk.answer(text)?.let {
-            render(text, JSONObject().put("say", it))
-            speak(it)
-            return
-        }
-
-        if (handleClock(text)) return
-        if (busy) return
-
-        if (Brain.wantsScreen(text)) {
-            askScreen(text)
-            return
-        }
-
-        runAsk(text, null, null)
+    // Device navigation and interaction commands.
+    DeviceControl.handle(this, trimmed)?.let { message ->
+        render(text, JSONObject().put("say", message))
+        speak(message)
+        return
     }
 
-    /** "When is my next class?" : reads the Vedantu schedule page, then answers from it. */
+    // Open installed apps directly.
+    AppLauncher.handleCommand(this, trimmed)?.let { message ->
+        render(text, JSONObject().put("say", message))
+        speak(message)
+        return
+    }
+
+    // Google Calendar questions from Nemo chat.
+    val calendarQuestion =
+        trimmed.contains("my schedule", true) ||
+        trimmed.contains("my calendar", true) ||
+        trimmed.contains("calendar events", true) ||
+        trimmed.contains("what do I have today", true) ||
+        trimmed.contains("what do i have today", true) ||
+        trimmed.contains("what do I have tomorrow", true) ||
+        trimmed.contains("what do i have tomorrow", true) ||
+        trimmed.contains("my appointments", true) ||
+        trimmed.contains("my events today", true) ||
+        trimmed.contains("my events tomorrow", true)
+
+    if (calendarQuestion) {
+
+        if (!NemoCalendar.hasPermission(this)) {
+
+            val message =
+                "📅 I need permission to read your tablet's synced calendar. " +
+                "Please allow calendar access when the permission screen opens. " +
+                "Then return to chat and ask me again."
+
+            render(text, JSONObject().put("say", message))
+            speak("Please allow Nemo to access your calendar.")
+
+            try {
+                val permissionIntent = Intent(
+                    this,
+                    CalendarPermissionActivity::class.java
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+                startActivity(permissionIntent)
+            } catch (_: Exception) {
+                toast("Please allow calendar permission in Android settings.")
+            }
+
+            return
+        }
+
+        val offset = if (
+            trimmed.contains("tomorrow", true)
+        ) 1 else 0
+
+        val events = NemoCalendar.getEvents(
+            this,
+            startDayOffset = offset,
+            numberOfDays = 1
+        )
+
+        val heading = if (offset == 1) {
+            "📅 Your schedule for tomorrow\n\n"
+        } else {
+            "📅 Your schedule for today\n\n"
+        }
+
+        val answer = heading + NemoCalendar.formatEvents(events)
+
+        render(text, JSONObject().put("say", answer))
+        speak("Here is your calendar schedule.")
+        return
+    }
+
+    // PDF requests.
+    if (isPdfRequest(trimmed)) {
+        createPdfFromChat(trimmed)
+        return
+    }
+
+    // Topic tasks.
+    TaskManager.handle(this, text)?.let { (show, say) ->
+        render(text, JSONObject().put("say", show).put("err", true))
+        speak(say)
+        return
+    }
+
+    // One-time class reminders.
+    ChatClassReminders.handle(this, trimmed)?.let { message ->
+        render(text, JSONObject().put("say", message).put("err", true))
+        speak(message)
+        return
+    }
+
+    // Existing Nemo reminders.
+    Reminders.command(this, text)?.let { (show, say) ->
+        render(text, JSONObject().put("say", show).put("err", true))
+        speak(say)
+        return
+    }
+
+    // Settings and memory.
+    Cmd.handle(this, text)?.let { (show, say) ->
+        render(text, JSONObject().put("say", show).put("err", true))
+        speak(say)
+        return
+    }
+
+    Mem.handle(this, text)?.let {
+        render(text, JSONObject().put("say", it).put("err", true))
+        speak(it)
+        return
+    }
+
+    // Vedantu login.
+    if (ClassSchedule.wantsLogin(text)) {
+        render(
+            text,
+            JSONObject()
+                .put(
+                    "say",
+                    "# 🔑 Vedantu login\n" +
+                    "• Log in on the page that opens, then tap **Done**\n" +
+                    "• After that just ask me about your classes 😎"
+                )
+                .put("err", true)
+        )
+
+        speak("Log in to Vedantu, then tap done.")
+        ClassSchedule.openLogin(this)
+        return
+    }
+
+    // Vedantu class schedule.
+    if (ClassSchedule.wants(text)) {
+        if (busy) return
+        askClasses(text)
+        return
+    }
+
+    // Notices and news.
+    if (Notices.wants(text)) {
+        if (busy) return
+        askNotices(text)
+        return
+    }
+
+    // Timers.
+    if (handleTimerCommand(text)) return
+
+    // Clock questions.
+    ClockTalk.answer(text)?.let {
+        render(text, JSONObject().put("say", it))
+        speak(it)
+        return
+    }
+
+    if (handleClock(text)) return
+    if (busy) return
+
+    // Screen reading.
+    if (Brain.wantsScreen(text)) {
+        askScreen(text)
+        return
+    }
+
+    // Normal AI chat.
+    runAsk(text, null, null)
+}
+ 
     private fun askClasses(text: String) {
         busy = true
         setState(2)
