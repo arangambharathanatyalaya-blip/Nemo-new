@@ -60,6 +60,7 @@ class OverlayService : Service() {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var rec: SpeechRecognizer? = null
+    private var dictationRec: SpeechRecognizer? = null
     private var listening = false
     private var paused = false
     private var awake = false
@@ -188,6 +189,7 @@ class OverlayService : Service() {
         hideBubble()
         timer?.stop()
         muteBeep(false)
+        releaseDictation()
         rec?.destroy()
         tts?.shutdown()
         web?.destroy()
@@ -657,6 +659,11 @@ class OverlayService : Service() {
         @JavascriptInterface
         fun enableInput() {
             h.post { enableBubbleInput() }
+        }
+
+        @JavascriptInterface
+        fun dictate() {
+            h.post { startDictation() }
         }
 
         @JavascriptInterface
@@ -1682,6 +1689,115 @@ private fun ask(text: String) {
                 )
             }
             beepMuted = on
+        } catch (_: Exception) {}
+    }
+
+    /**
+     * Voice typing for the chat input.
+     * Recognised speech is inserted into the WebView input and is NOT sent automatically.
+     * Uses its own SpeechRecognizer so wake-word and tap-to-talk remain separate.
+     */
+    private fun startDictation() {
+        if (
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            toast("Allow microphone permission for Nemo")
+            return
+        }
+
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            toast("Speech recognition is not available")
+            return
+        }
+
+        try {
+            tts?.stop()
+            releaseDictation()
+            setState(1)
+            toast("Listening... Speak now")
+
+            val recognizer = SpeechRecognizer.createSpeechRecognizer(this)
+            dictationRec = recognizer
+
+            recognizer.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {}
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() {}
+                override fun onPartialResults(partialResults: Bundle?) {}
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+
+                override fun onError(error: Int) {
+                    if (dictationRec !== recognizer) return
+                    releaseDictation()
+                    setState(if (awake) 1 else 0)
+
+                    val message = when (error) {
+                        SpeechRecognizer.ERROR_NO_MATCH,
+                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
+                            "I didn't catch that. Please try again."
+                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
+                            "Please allow microphone permission for Nemo."
+                        else ->
+                            "Voice typing failed. Please try again."
+                    }
+                    toast(message)
+                }
+
+                override fun onResults(results: Bundle?) {
+                    if (dictationRec !== recognizer) return
+
+                    val spokenText = results
+                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()
+                        ?.trim()
+                        .orEmpty()
+
+                    releaseDictation()
+                    setState(if (awake) 1 else 0)
+
+                    if (spokenText.isNotEmpty()) {
+                        js(
+                            "if(window.insertDictation){" +
+                                "window.insertDictation(" +
+                                JSONObject.quote(spokenText) +
+                                ");}"
+                        )
+                        toast("Speech added to message")
+                    } else {
+                        toast("No speech recognised")
+                    }
+                }
+            })
+
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(
+                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                )
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, vlang())
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            }
+
+            recognizer.startListening(intent)
+        } catch (_: Exception) {
+            releaseDictation()
+            setState(if (awake) 1 else 0)
+            toast("Could not start voice typing")
+        }
+    }
+
+    private fun releaseDictation() {
+        val active = dictationRec
+        dictationRec = null
+        try {
+            active?.cancel()
+        } catch (_: Exception) {}
+        try {
+            active?.destroy()
         } catch (_: Exception) {}
     }
 
