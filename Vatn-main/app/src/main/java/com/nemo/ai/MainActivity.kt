@@ -3,8 +3,6 @@ package com.nemo.ai
 
 import android.Manifest
 import android.app.Activity
-import android.app.AlertDialog
-import android.app.TimePickerDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -12,34 +10,37 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
-import android.widget.*
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Date
-import java.util.Locale
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
 
 class MainActivity : Activity() {
 
-    override fun onCreate(b: Bundle?) {
-        super.onCreate(b)
+    private lateinit var apiKeyInput: EditText
 
-        try {
-            Reminders.rearm(applicationContext)
-            Reminders.refreshClassesNow(applicationContext)
-            ClassMeetingReminders.rearmSaved(applicationContext)
-        } catch (_: Exception) {}
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
 
         val dp = resources.displayMetrics.density
-        fun d(v: Int) = (v * dp).toInt()
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(d(24), d(32), d(24), d(24))
+            setPadding(
+                (24 * dp).toInt(),
+                (32 * dp).toInt(),
+                (24 * dp).toInt(),
+                (24 * dp).toInt()
+            )
         }
 
-        setContentView(ScrollView(this).apply {
-            addView(root)
-        })
+        setContentView(
+            ScrollView(this).apply {
+                addView(root)
+            }
+        )
 
         root.addView(TextView(this).apply {
             text = "Nemo"
@@ -47,409 +48,146 @@ class MainActivity : Activity() {
         })
 
         root.addView(TextView(this).apply {
-            text = "Your floating buddy 😎\n\n" +
-                "Allow display over other apps, then press Start.\n\n" +
-                "Long-press the ball for options. You can type questions " +
-                "even if your microphone does not work.\n\n" +
-                "Try: \"Nemo, solve this\", \"Nemo, draw a picture of ...\", " +
-                "\"Nemo, remember that ...\", or \"Nemo, latest NTA news\".\n\n" +
-                "Nemo stays in chill mode until you say \"I am going to study\"."
-            setPadding(0, d(8), 0, d(16))
+            text = """
+                Your floating AI assistant.
+
+                Complete the setup below and press Start Nemo.
+
+                Long-press the floating ball to open its options.
+                You can manage your calendar directly through Nemo chat.
+            """.trimIndent()
+
+            textSize = 15f
+            setPadding(0, (12 * dp).toInt(), 0, (20 * dp).toInt())
         })
 
-        val prefs = Cfg.p(this)
-
-        val key = EditText(this).apply {
-            hint = "Claude key (sk-ant-...) or Gemini key (AIza...)"
-            inputType = InputType.TYPE_CLASS_TEXT or
+        apiKeyInput = EditText(this).apply {
+            hint = "Gemini API key"
+            inputType =
+                InputType.TYPE_CLASS_TEXT or
                 InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setText(prefs.getString("apiKey", ""))
+
+            setText(
+                Cfg.p(this@MainActivity)
+                    .getString("apiKey", "")
+            )
         }
 
-        root.addView(key)
+        root.addView(apiKeyInput)
 
-        key.addTextChangedListener(object : android.text.TextWatcher {
-            override fun afterTextChanged(s: android.text.Editable?) {
-                prefs.edit().putString("apiKey", s.toString().trim()).apply()
-            }
-
-            override fun beforeTextChanged(
-                s: CharSequence?, a: Int, c: Int, n: Int
-            ) {}
-
-            override fun onTextChanged(
-                s: CharSequence?, a: Int, before: Int, count: Int
-            ) {}
-        })
-
-        val key2 = EditText(this).apply {
-            hint = "Optional Gemini key for pictures"
-            inputType = InputType.TYPE_CLASS_TEXT or
-                InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setText(prefs.getString("geminiKey", ""))
-        }
-
-        root.addView(key2)
-
-        key2.addTextChangedListener(object : android.text.TextWatcher {
-            override fun afterTextChanged(s: android.text.Editable?) {
-                prefs.edit().putString("geminiKey", s.toString().trim()).apply()
-            }
-
-            override fun beforeTextChanged(
-                s: CharSequence?, a: Int, c: Int, n: Int
-            ) {}
-
-            override fun onTextChanged(
-                s: CharSequence?, a: Int, before: Int, count: Int
-            ) {}
-        })
-
-        fun btn(title: String, action: () -> Unit) =
-            Button(this).apply {
-                text = title
-                setOnClickListener { action() }
-            }
-
-        root.addView(btn("1. Allow display over other apps") {
-            startActivity(
-                Intent(
+        root.addView(makeButton("1. Allow display over other apps") {
+            try {
+                val intent = Intent(
                     Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                     Uri.parse("package:$packageName")
                 )
-            )
-        })
-
-        root.addView(btn("2. Allow notifications & microphone") {
-            val permissions = mutableListOf<String>()
-
-            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
-                PackageManager.PERMISSION_GRANTED
-            ) {
-                permissions.add(Manifest.permission.RECORD_AUDIO)
-            }
-
-            if (Build.VERSION.SDK_INT >= 33 &&
-                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
-                PackageManager.PERMISSION_GRANTED
-            ) {
-                permissions.add(Manifest.permission.POST_NOTIFICATIONS)
-            }
-
-            if (permissions.isNotEmpty()) {
-                requestPermissions(permissions.toTypedArray(), 1)
-            } else {
-                toast("Permissions already granted")
+                startActivity(intent)
+            } catch (_: Exception) {
+                toast("Please enable display over other apps in Android settings.")
             }
         })
 
-        // Google Calendar connection
-        root.addView(btn("📅 Connect Google Calendar") {
-            if (NemoCalendar.hasPermission(this)) {
-                showCalendarEvents()
-            } else {
-                requestPermissions(
-                    arrayOf(Manifest.permission.READ_CALENDAR),
-                    3
-                )
+        root.addView(makeButton("2. Allow microphone and notifications") {
+            requestNemoPermissions()
+        })
+
+        root.addView(makeButton("3. Start Nemo") {
+            startNemo()
+        })
+
+        root.addView(makeButton("Stop Nemo") {
+            val intent = Intent(this, OverlayService::class.java)
+                .setAction("STOP")
+
+            startService(intent)
+            toast("Nemo stopped.")
+        })
+    }
+
+    private fun makeButton(
+        title: String,
+        action: () -> Unit
+    ): Button {
+        return Button(this).apply {
+            text = title
+            setOnClickListener {
+                action()
             }
-        })
-
-        // Weekly class reminder setup
-        root.addView(btn("📚 Add a weekly class reminder") {
-            showWeeklyClassDialog()
-        })
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            root.addView(btn("Allow precise class reminders") {
-                try {
-                    val alarmManager =
-                        getSystemService(android.app.AlarmManager::class.java)
-
-                    if (alarmManager == null) {
-                        toast("Alarm service is unavailable")
-                    } else if (alarmManager.canScheduleExactAlarms()) {
-                        toast("Precise reminders are already allowed")
-                    } else {
-                        val request = Intent(
-                            Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-                            Uri.parse("package:$packageName")
-                        )
-                        startActivity(request)
-                    }
-                } catch (e: Exception) {
-                    android.util.Log.e(
-                        "Nemo",
-                        "Could not open exact-alarm permission",
-                        e
-                    )
-                    toast(
-                        "Open Settings > Apps > Special access > " +
-                            "Alarms and reminders."
-                    )
-                }
-            })
-        }
-
-        root.addView(btn("3. Start Nemo 🚀") {
-
-            prefs.edit()
-                .putString("apiKey", key.text.toString().trim())
-                .putString("geminiKey", key2.text.toString().trim())
-                .apply()
-
-            if (Cfg.get(this, "classrem") != "off") {
-                Reminders.refreshClassesNow(applicationContext)
-            }
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
-                !Settings.canDrawOverlays(this)
-            ) {
-                toast("Please allow display over other apps first")
-                return@btn
-            }
-
-            try {
-                val serviceIntent =
-                    Intent(this, OverlayService::class.java)
-
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    startForegroundService(serviceIntent)
-                } else {
-                    startService(serviceIntent)
-                }
-
-                moveTaskToBack(true)
-
-            } catch (e: Exception) {
-                toast(
-                    "Could not start Nemo: " +
-                        "${e.localizedMessage ?: "Check app setup"}"
-                )
-            }
-        })
-
-        root.addView(btn("4. Optional: enable screen reading") {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        })
-
-        root.addView(TextView(this).apply {
-            text = "In Accessibility, enable Nemo if available. " +
-                "Screen reading works only when its accessibility service " +
-                "is correctly configured."
-            textSize = 12f
-            setPadding(0, 0, 0, d(8))
-        })
-
-        root.addView(btn("📄 PDF from my own notes") {
-            startActivity(Intent(this, PdfGeneratorActivity::class.java))
-        })
-
-        root.addView(btn("Test my AI key") {
-            toast("Testing Nemo's AI connection...")
-
-            Thread {
-                val result = try {
-                    Brain.ask(
-                        this,
-                        "Say hello in five words.",
-                        record = false
-                    )
-                } catch (e: Exception) {
-                    org.json.JSONObject().put(
-                        "say",
-                        "Connection failed: " +
-                            "${e.localizedMessage ?: "Unknown error"}"
-                    )
-                }
-
-                runOnUiThread {
-                    Toast.makeText(
-                        this,
-                        result.optString(
-                            "say",
-                            "No response received"
-                        ),
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
-            }.start()
-        })
-
-        root.addView(btn("Stop Nemo") {
-            startService(
-                Intent(this, OverlayService::class.java)
-                    .setAction("STOP")
-            )
-        })
-
-        if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED &&
-            !prefs.getBoolean("notification_prompted", false)
-        ) {
-            prefs.edit()
-                .putBoolean("notification_prompted", true)
-                .apply()
-
-            requestPermissions(
-                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-                2
-            )
         }
     }
 
-    private fun showWeeklyClassDialog() {
-
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(40, 20, 40, 10)
-        }
-
-        val className = EditText(this).apply {
-            hint = "Class name (example: Physics)"
-            inputType = InputType.TYPE_CLASS_TEXT or
-                InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-        }
-
-        val days = arrayOf(
-            "Sunday",
-            "Monday",
-            "Tuesday",
-            "Wednesday",
-            "Thursday",
-            "Friday",
-            "Saturday"
+    private fun requestNemoPermissions() {
+        val permissions = mutableListOf(
+            Manifest.permission.RECORD_AUDIO
         )
 
-        val daySpinner = Spinner(this).apply {
-            adapter = ArrayAdapter(
-                this@MainActivity,
-                android.R.layout.simple_spinner_dropdown_item,
-                days
+        if (Build.VERSION.SDK_INT >= 33) {
+            permissions.add(
+                Manifest.permission.POST_NOTIFICATIONS
             )
         }
 
-        val platforms = arrayOf("Google Meet", "Zoom")
+        val missing = permissions.filter {
+            checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
+        }
 
-        val platformSpinner = Spinner(this).apply {
-            adapter = ArrayAdapter(
-                this@MainActivity,
-                android.R.layout.simple_spinner_dropdown_item,
-                platforms
+        if (missing.isEmpty()) {
+            toast("Microphone and notification permissions are ready.")
+            return
+        }
+
+        requestPermissions(
+            missing.toTypedArray(),
+            101
+        )
+    }
+
+    private fun startNemo() {
+
+        // Save the API key.
+        Cfg.p(this)
+            .edit()
+            .putString(
+                "apiKey",
+                apiKeyInput.text.toString().trim()
             )
+            .apply()
+
+        // Check floating-window permission.
+        if (!Settings.canDrawOverlays(this)) {
+            toast("Please allow display over other apps first.")
+            return
         }
 
-        val meetingLink = EditText(this).apply {
-            hint = "Meeting link (optional)"
-            inputType = InputType.TYPE_CLASS_TEXT or
-                InputType.TYPE_TEXT_VARIATION_URI
+        // Check microphone permission.
+        if (
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            toast("Please allow microphone permission first.")
+            requestNemoPermissions()
+            return
         }
 
-        val timeButton = Button(this).apply {
-            text = "Choose class time"
-        }
+        // Start Nemo.
+        try {
+            val serviceIntent = Intent(
+                this,
+                OverlayService::class.java
+            )
 
-        var selectedHour = 18
-        var selectedMinute = 0
-
-        timeButton.setOnClickListener {
-            TimePickerDialog(
-                this@MainActivity,
-                { _, hour, minute ->
-                    selectedHour = hour
-                    selectedMinute = minute
-
-                    val display = Calendar.getInstance().apply {
-                        set(Calendar.HOUR_OF_DAY, hour)
-                        set(Calendar.MINUTE, minute)
-                    }
-
-                    timeButton.text = SimpleDateFormat(
-                        "hh:mm a",
-                        Locale.getDefault()
-                    ).format(display.time)
-                },
-                selectedHour,
-                selectedMinute,
-                false
-            ).show()
-        }
-
-        layout.addView(className)
-        layout.addView(TextView(this).apply {
-            text = "Class day"
-        })
-        layout.addView(daySpinner)
-        layout.addView(TextView(this).apply {
-            text = "Class platform"
-        })
-        layout.addView(platformSpinner)
-        layout.addView(timeButton)
-        layout.addView(meetingLink)
-
-        AlertDialog.Builder(this)
-            .setTitle("Add weekly class")
-            .setView(layout)
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Save reminder", null)
-            .create()
-            .apply {
-                setOnShowListener {
-                    getButton(AlertDialog.BUTTON_POSITIVE)
-                        .setOnClickListener {
-
-                            val name = className.text.toString().trim()
-                            val link = meetingLink.text.toString().trim()
-
-                            if (name.isBlank()) {
-                                className.error = "Enter the class name"
-                                return@setOnClickListener
-                            }
-
-                            val day =
-                                daySpinner.selectedItemPosition +
-                                    Calendar.SUNDAY
-
-                            val platform =
-                                platformSpinner.selectedItem.toString()
-
-                            val meetingPrefs =
-                                getSharedPreferences(
-                                    "nemo_class_meetings",
-                                    MODE_PRIVATE
-                                )
-
-                            val id = meetingPrefs.getInt("next_id", 1001)
-
-                            val saved = ClassMeetingReminders.scheduleWeekly(
-                                applicationContext,
-                                id,
-                                name,
-                                day,
-                                selectedHour,
-                                selectedMinute,
-                                platform,
-                                link
-                            )
-
-                            if (saved) {
-                                meetingPrefs.edit()
-                                    .putInt("next_id", id + 1)
-                                    .apply()
-
-                                toast("Weekly $name reminder saved")
-                                dismiss()
-                            } else {
-                                toast(
-                                    "Could not schedule reminder. " +
-                                        "Please check the time and alarm permission."
-                                )
-                            }
-                        }
-                }
-                show()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(serviceIntent)
+            } else {
+                startService(serviceIntent)
             }
+
+            toast("Nemo started successfully.")
+            moveTaskToBack(true)
+
+        } catch (e: Exception) {
+            toast("Could not start Nemo: ${e.message}")
+        }
     }
 
     override fun onRequestPermissionsResult(
@@ -463,76 +201,33 @@ class MainActivity : Activity() {
             grantResults
         )
 
-        if (requestCode == 3) {
-            if (grantResults.isNotEmpty() &&
-                grantResults[0] == PackageManager.PERMISSION_GRANTED
-            ) {
-                showCalendarEvents()
+        if (requestCode == 101) {
+            val microphoneGranted =
+                checkSelfPermission(
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+
+            val notificationGranted =
+                Build.VERSION.SDK_INT < 33 ||
+                checkSelfPermission(
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+
+            if (microphoneGranted && notificationGranted) {
+                toast("All requested permissions granted.")
+            } else if (!microphoneGranted) {
+                toast("Microphone permission is required for voice features.")
             } else {
-                toast("Calendar permission was not granted")
+                toast("Notifications are disabled. Some reminders may not appear.")
             }
         }
-    }
-
-    private fun showCalendarEvents() {
-
-        if (!NemoCalendar.hasPermission(this)) {
-            toast("Please allow calendar access first")
-            return
-        }
-
-        val events = try {
-            NemoCalendar.getUpcomingEvents(this, 7)
-        } catch (e: Exception) {
-            android.util.Log.e("Nemo", "Calendar read failed", e)
-            toast("Could not read calendar events")
-            return
-        }
-
-        if (events.isEmpty()) {
-            AlertDialog.Builder(this)
-                .setTitle("Nemo Calendar")
-                .setMessage(
-                    "No upcoming events were found in the next 7 days.\n\n" +
-                        "Check that your Google Calendar is synced " +
-                        "with this tablet."
-                )
-                .setPositiveButton("OK", null)
-                .show()
-            return
-        }
-
-        val formatter = SimpleDateFormat(
-            "EEE, dd MMM • hh:mm a",
-            Locale.getDefault()
-        )
-
-        val message = events.joinToString("\n\n") { event ->
-            buildString {
-                append(event.title)
-                append("\n")
-                append(formatter.format(Date(event.startTime)))
-
-                if (event.location.isNotBlank()) {
-                    append("\nLocation: ")
-                    append(event.location)
-                }
-
-                if (event.meetingLink.isNotBlank()) {
-                    append("\nMeeting link: ")
-                    append(event.meetingLink)
-                }
-            }
-        }
-
-        AlertDialog.Builder(this)
-            .setTitle("Upcoming calendar events")
-            .setMessage(message)
-            .setPositiveButton("OK", null)
-            .show()
     }
 
     private fun toast(message: String) {
-        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+        Toast.makeText(
+            this,
+            message,
+            Toast.LENGTH_LONG
+        ).show()
     }
 }
