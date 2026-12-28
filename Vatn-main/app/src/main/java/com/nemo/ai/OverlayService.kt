@@ -1149,6 +1149,13 @@ private fun ensureBubble() {
             return
         }
 
+        // One-time class reminders created directly in Nemo chat.
+        ChatClassReminders.handle(this, trimmed)?.let { message ->
+            render(text, JSONObject().put("say", message).put("err", true))
+            speak(message)
+            return
+        }
+
         // Morning brief / class / Tiruppavai / festival reminders by voice.
         Reminders.command(this, text)?.let { (show, say) ->
             render(text, JSONObject().put("say", show).put("err", true))
