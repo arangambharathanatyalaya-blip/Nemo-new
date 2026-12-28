@@ -7,7 +7,10 @@ import android.content.pm.PackageManager
 import android.database.Cursor
 import android.net.Uri
 import android.provider.CalendarContract
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 data class NemoCalendarEvent(
     val id: Long,
@@ -28,23 +31,32 @@ object NemoCalendar {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
-    fun getUpcomingEvents(
+    fun getEvents(
         context: Context,
-        daysAhead: Int = 7
+        startDayOffset: Int = 0,
+        numberOfDays: Int = 1
     ): List<NemoCalendarEvent> {
 
         if (!hasPermission(context)) return emptyList()
 
-        val start = System.currentTimeMillis()
+        val startCalendar = Calendar.getInstance().apply {
+            add(Calendar.DAY_OF_YEAR, startDayOffset)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
 
-        val end = Calendar.getInstance().apply {
-            add(Calendar.DAY_OF_YEAR, daysAhead.coerceIn(1, 30))
-        }.timeInMillis
+        val endCalendar = startCalendar.clone() as Calendar
+        endCalendar.add(
+            Calendar.DAY_OF_YEAR,
+            numberOfDays.coerceIn(1, 30)
+        )
 
         val uri = CalendarContract.Instances.CONTENT_URI
             .buildUpon()
-            .appendPath(start.toString())
-            .appendPath(end.toString())
+            .appendPath(startCalendar.timeInMillis.toString())
+            .appendPath(endCalendar.timeInMillis.toString())
             .build()
 
         val projection = arrayOf(
@@ -70,80 +82,42 @@ object NemoCalendar {
 
             cursor?.use {
 
-                val idCol = it.getColumnIndex(
-                    CalendarContract.Instances.EVENT_ID
-                )
-
-                val titleCol = it.getColumnIndex(
-                    CalendarContract.Instances.TITLE
-                )
-
-                val beginCol = it.getColumnIndex(
-                    CalendarContract.Instances.BEGIN
-                )
-
-                val endCol = it.getColumnIndex(
-                    CalendarContract.Instances.END
-                )
-
-                val allDayCol = it.getColumnIndex(
-                    CalendarContract.Instances.ALL_DAY
-                )
-
-                val locationCol = it.getColumnIndex(
-                    CalendarContract.Instances.EVENT_LOCATION
-                )
-
-                val descriptionCol = it.getColumnIndex(
-                    CalendarContract.Instances.DESCRIPTION
-                )
-
                 while (it.moveToNext()) {
 
-                    val title = if (titleCol >= 0) {
-                        it.getString(titleCol) ?: "Untitled event"
-                    } else {
-                        "Untitled event"
+                    fun value(column: String): Int {
+                        return it.getColumnIndex(column)
                     }
+
+                    val idCol = value(CalendarContract.Instances.EVENT_ID)
+                    val titleCol = value(CalendarContract.Instances.TITLE)
+                    val beginCol = value(CalendarContract.Instances.BEGIN)
+                    val endCol = value(CalendarContract.Instances.END)
+                    val allDayCol = value(CalendarContract.Instances.ALL_DAY)
+                    val locationCol = value(CalendarContract.Instances.EVENT_LOCATION)
+                    val descriptionCol = value(CalendarContract.Instances.DESCRIPTION)
 
                     val location = if (locationCol >= 0) {
                         it.getString(locationCol) ?: ""
-                    } else {
-                        ""
-                    }
+                    } else ""
 
                     val description = if (descriptionCol >= 0) {
                         it.getString(descriptionCol) ?: ""
-                    } else {
-                        ""
-                    }
+                    } else ""
 
-                    val combinedText = "$location\n$description"
-                    val link = findMeetingLink(combinedText)
+                    val combined = "$location\n$description"
 
                     events.add(
                         NemoCalendarEvent(
-                            id = if (idCol >= 0) {
-                                it.getLong(idCol)
-                            } else {
-                                0L
-                            },
-                            title = title,
-                            startTime = if (beginCol >= 0) {
-                                it.getLong(beginCol)
-                            } else {
-                                0L
-                            },
-                            endTime = if (endCol >= 0) {
-                                it.getLong(endCol)
-                            } else {
-                                0L
-                            },
-                            allDay = allDayCol >= 0 &&
-                                it.getInt(allDayCol) == 1,
+                            id = if (idCol >= 0) it.getLong(idCol) else 0L,
+                            title = if (titleCol >= 0) {
+                                it.getString(titleCol) ?: "Untitled event"
+                            } else "Untitled event",
+                            startTime = if (beginCol >= 0) it.getLong(beginCol) else 0L,
+                            endTime = if (endCol >= 0) it.getLong(endCol) else 0L,
+                            allDay = allDayCol >= 0 && it.getInt(allDayCol) == 1,
                             location = location,
                             description = description,
-                            meetingLink = link
+                            meetingLink = findMeetingLink(combined)
                         )
                     )
                 }
@@ -158,18 +132,58 @@ object NemoCalendar {
         return events
     }
 
+    fun formatEvents(events: List<NemoCalendarEvent>): String {
+
+        if (events.isEmpty()) {
+            return "I couldn't find any events for that date in your synced calendar. " +
+                "Please check that Google Calendar is synced with this tablet."
+        }
+
+        val formatter = SimpleDateFormat(
+            "hh:mm a",
+            Locale.getDefault()
+        )
+
+        return buildString {
+            events.forEachIndexed { index, event ->
+
+                if (index > 0) append("\n\n")
+
+                append("📅 ")
+                append(event.title)
+                append("\n")
+
+                if (event.allDay) {
+                    append("All day")
+                } else {
+                    append(formatter.format(Date(event.startTime)))
+                    append(" – ")
+                    append(formatter.format(Date(event.endTime)))
+                }
+
+                if (event.location.isNotBlank()) {
+                    append("\nLocation: ")
+                    append(event.location)
+                }
+
+                if (event.meetingLink.isNotBlank()) {
+                    append("\nMeeting link: ")
+                    append(event.meetingLink)
+                }
+            }
+        }
+    }
+
     private fun findMeetingLink(text: String): String {
 
         val regex = Regex("""https?://[^\s<>"']+""")
 
         for (match in regex.findAll(text)) {
 
-            val link = match.value.trimEnd(
-                '.', ',', ';', ')', ']', '}'
-            )
+            val link = match.value.trimEnd('.', ',', ';', ')', ']', '}')
 
             val host = runCatching {
-                Uri.parse(link).host?.lowercase()
+                Uri.parse(link).host?.lowercase(Locale.ROOT)
             }.getOrNull() ?: continue
 
             val isMeet = host == "meet.google.com"
