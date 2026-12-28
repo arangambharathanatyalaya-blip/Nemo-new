@@ -19,46 +19,48 @@ object ChatClassReminders {
 
     private const val PREFS = "nemo_chat_class_reminders"
     private const val CHANNEL = "nemo_chat_class_once"
+
     private const val ACTION_FIRE =
         "com.nemo.ai.CHAT_CLASS_REMINDER_FIRE"
+
     private const val EXTRA_ID = "chat_class_id"
+    private const val EXTRA_STAGE = "chat_class_stage"
+
+    private const val STAGE_BEFORE = "before"
+    private const val STAGE_START = "start"
+
+    private val timeRegex = Regex(
+        """\b(1[0-2]|0?[1-9]|2[0-3])(?::([0-5][0-9]))?\s*(AM|PM)?\b""",
+        RegexOption.IGNORE_CASE
+    )
 
     fun handle(context: Context, message: String): String? {
 
         val text = message.trim()
 
-        if (
-            !text.contains("remind me", true) &&
-            !text.contains("schedule class", true) &&
-            !text.contains("set a class reminder", true)
+        // Only handle sentences that describe a class.
+        if (!Regex("""\bclass\b""", RegexOption.IGNORE_CASE)
+                .containsMatchIn(text)
         ) return null
 
-        val linkMatch = Regex(
-            "https?://[^\\s,]+",
-            RegexOption.IGNORE_CASE
-        ).find(text) ?: return "Please include your class link."
-
-        val link = linkMatch.value.trimEnd('.', ')', ']')
-        val uri = Uri.parse(link)
-
-        if (
-            uri.scheme !in listOf("http", "https") ||
-            uri.host.isNullOrBlank()
-        ) {
-            return "Please provide a valid class link."
-        }
-
-        val timeMatch = Regex(
-            "\\b(1[0-2]|0?[1-9]|2[0-3]):([0-5][0-9])\\s*(AM|PM)?\\b",
-            RegexOption.IGNORE_CASE
-        ).find(text) ?: return "Please include a time, such as 6:30 PM."
+        val timeMatch = timeRegex.find(text)
+            ?: return "Please include the class time, for example: Paatu class at 6:30 PM today."
 
         var hour = timeMatch.groupValues[1].toInt()
-        val minute = timeMatch.groupValues[2].toInt()
-        val meridiem = timeMatch.groupValues[3].uppercase(Locale.ROOT)
+        val minute = timeMatch.groupValues[2]
+            .takeIf { it.isNotBlank() }
+            ?.toInt() ?: 0
+
+        val meridiem = timeMatch.groupValues[3]
+            .uppercase(Locale.ROOT)
 
         if (meridiem == "PM" && hour < 12) hour += 12
         if (meridiem == "AM" && hour == 12) hour = 0
+
+        // Without AM/PM, interpret 1–11 as evening class times.
+        if (meridiem.isBlank() && hour in 1..11) {
+            hour += 12
+        }
 
         if (hour !in 0..23) {
             return "Please check the class time."
@@ -72,7 +74,7 @@ object ChatClassReminders {
         }
 
         val dateText = Regex(
-            "\\b(today|tomorrow|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\\b",
+            """\b(today|tomorrow|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b""",
             RegexOption.IGNORE_CASE
         ).find(text)?.value?.lowercase(Locale.ROOT)
 
@@ -107,59 +109,66 @@ object ChatClassReminders {
             }
         }
 
-        if (calendar.timeInMillis <= System.currentTimeMillis()) {
-            return "That time has passed. Please specify a future time."
+        val classTime = calendar.timeInMillis
+
+        if (classTime <= System.currentTimeMillis()) {
+            return "That class time has already passed. Please give a future time."
         }
 
-        var details = text.substring(
-            0,
-            linkMatch.range.first
-        )
-
-        details = details.replace(
-            Regex(
-                "(?i)^.*?(remind me|schedule class|set a class reminder)\\s*:?\\s*"
-            ),
-            ""
-        )
-
-        details = details.replace(
-            timeMatch.value,
-            "",
-            ignoreCase = true
-        )
-
-        if (dateText != null) {
-            details = details.replace(
+        // Extract the class name from the text before the time.
+        var className = text.substring(0, timeMatch.range.first)
+            .replace(
                 Regex(
-                    "\\b${Regex.escape(dateText)}\\b",
-                    RegexOption.IGNORE_CASE
+                    """(?i)^\s*(nemo[, ]*|please\s+)?"""
                 ),
                 ""
             )
-        }
-
-        val platformMatch = Regex(
-            "(?i)\\bon\\s+([^,]+)"
-        ).find(details)
-
-        val platform = platformMatch?.groupValues?.get(1)
-            ?.trim()
-            ?.takeIf { it.isNotBlank() }
-            ?: uri.host.orEmpty()
-
-        if (platformMatch != null) {
-            details = details.replace(platformMatch.value, "")
-        }
-
-        val className = details
-            .replace(Regex("\\s+"), " ")
             .trim(' ', ',', '-', ':')
-            .ifBlank { "Your class" }
+
+        if (!className.contains("class", true)) {
+            return "Please include the class name, for example: Mirudangam class at 7 PM tomorrow."
+        }
+
+        // Optional meeting link.
+        val linkMatch = Regex(
+            """https?://[^\s,]+""",
+            RegexOption.IGNORE_CASE
+        ).find(text)
+
+        val link = linkMatch?.value
+            ?.trimEnd('.', ')', ']')
+            ?: ""
+
+        if (link.isNotBlank()) {
+            val uri = Uri.parse(link)
+            if (
+                uri.scheme !in listOf("http", "https") ||
+                uri.host.isNullOrBlank()
+            ) {
+                return "Please provide a valid class link."
+            }
+        }
+
+        // Detect the meeting platform.
+        val platformMatch = Regex(
+            """(?i)\bon\s+(Google Meet|Zoom|Arattai)\b"""
+        ).find(text)
+
+        val platform = platformMatch
+            ?.groupValues
+            ?.get(1)
+            ?.trim()
+            ?: "Online"
+
+        // Keep the actual class name exactly as entered.
+        className = className
+            .replace(Regex("""\s+"""), " ")
+            .trim()
 
         val id = UUID.randomUUID().hashCode()
             .let {
-                if (it == Int.MIN_VALUE) 1 else kotlin.math.abs(it)
+                if (it == Int.MIN_VALUE) 1
+                else kotlin.math.abs(it)
             }
             .coerceAtLeast(1)
 
@@ -170,77 +179,170 @@ object ChatClassReminders {
 
         prefs.edit().putString(
             "reminder_$id",
-            "$className\n$platform\n$link"
+            "$className\n$platform\n$link\n$classTime"
         ).apply()
-
-        val alarmIntent = Intent(
-            context,
-            ChatClassReminderReceiver::class.java
-        ).apply {
-            action = ACTION_FIRE
-            data = Uri.parse("nemo-chat-class://$id")
-            putExtra(EXTRA_ID, id)
-        }
-
-        val pendingIntent = PendingIntent.getBroadcast(
-            context,
-            id,
-            alarmIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or
-                PendingIntent.FLAG_IMMUTABLE
-        )
 
         val alarmManager = context.getSystemService(
             Context.ALARM_SERVICE
         ) as AlarmManager
 
-        return try {
+        val beforeTime = classTime - 15 * 60 * 1000L
 
+        val beforeScheduled = scheduleAlarm(
+            context,
+            alarmManager,
+            id,
+            STAGE_BEFORE,
+            maxOf(beforeTime, System.currentTimeMillis())
+        )
+
+        val startScheduled = scheduleAlarm(
+            context,
+            alarmManager,
+            id,
+            STAGE_START,
+            classTime
+        )
+
+        if (!beforeScheduled || !startScheduled) {
+            cancelAlarm(context, id, STAGE_BEFORE)
+            cancelAlarm(context, id, STAGE_START)
+            prefs.edit().remove("reminder_$id").apply()
+
+            return "Nemo couldn't schedule this class reminder. Please check Alarms and reminders permission."
+        }
+
+        val formattedTime = String.format(
+            Locale.getDefault(),
+            "%02d:%02d",
+            hour,
+            minute
+        )
+
+        val dateDescription = when (dateText) {
+            "tomorrow" -> "tomorrow"
+            null, "today" -> "today"
+            else -> dateText.replaceFirstChar {
+                it.uppercase()
+            }
+        }
+
+        return "Class reminder saved! 🎓\n" +
+            "$className\n" +
+            "Time: $formattedTime ($dateDescription)\n" +
+            "Platform: $platform\n\n" +
+            "I'll notify you 15 minutes before the class and again when it starts."
+    }
+
+    private fun scheduleAlarm(
+        context: Context,
+        alarmManager: AlarmManager,
+        id: Int,
+        stage: String,
+        time: Long
+    ): Boolean {
+
+        val intent = Intent(
+            context,
+            ChatClassReminderReceiver::class.java
+        ).apply {
+            action = ACTION_FIRE
+            data = Uri.parse("nemo-chat-class://$id/$stage")
+            putExtra(EXTRA_ID, id)
+            putExtra(EXTRA_STAGE, stage)
+        }
+
+        val requestCode = if (stage == STAGE_BEFORE) {
+            id
+        } else {
+            id xor 0x40000000
+        }
+
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or
+                PendingIntent.FLAG_IMMUTABLE
+        )
+
+        return try {
             if (
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                 !alarmManager.canScheduleExactAlarms()
             ) {
                 alarmManager.setAndAllowWhileIdle(
                     AlarmManager.RTC_WAKEUP,
-                    calendar.timeInMillis,
+                    time,
                     pendingIntent
                 )
             } else {
                 alarmManager.setExactAndAllowWhileIdle(
                     AlarmManager.RTC_WAKEUP,
-                    calendar.timeInMillis,
+                    time,
                     pendingIntent
                 )
             }
 
-            "Reminder saved! $className is scheduled for " +
-                String.format(
-                    Locale.getDefault(),
-                    "%02d:%02d",
-                    hour,
-                    minute
-                ) +
-                ". I'll notify you at that time."
-
-        } catch (e: SecurityException) {
-
-            prefs.edit().remove("reminder_$id").apply()
-
-            "Nemo cannot schedule this reminder. Please allow Alarms and reminders permission."
+            true
+        } catch (_: Exception) {
+            false
         }
     }
 
-    internal fun deliver(context: Context, id: Int) {
+    private fun cancelAlarm(
+        context: Context,
+        id: Int,
+        stage: String
+    ) {
+        val requestCode = if (stage == STAGE_BEFORE) {
+            id
+        } else {
+            id xor 0x40000000
+        }
+
+        val intent = Intent(
+            context,
+            ChatClassReminderReceiver::class.java
+        ).apply {
+            action = ACTION_FIRE
+            data = Uri.parse("nemo-chat-class://$id/$stage")
+        }
+
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_NO_CREATE or
+                PendingIntent.FLAG_IMMUTABLE
+        )
+
+        pendingIntent?.let {
+            val manager = context.getSystemService(
+                Context.ALARM_SERVICE
+            ) as AlarmManager
+            manager.cancel(it)
+            it.cancel()
+        }
+    }
+
+    internal fun deliver(
+        context: Context,
+        id: Int,
+        stage: String
+    ) {
 
         val prefs = context.getSharedPreferences(
             PREFS,
             Context.MODE_PRIVATE
         )
 
-        val saved = prefs.getString("reminder_$id", null) ?: return
+        val saved = prefs.getString("reminder_$id", null)
+            ?: return
+
         val parts = saved.split('\n')
 
-        if (parts.size != 3) {
+        if (parts.size != 4) {
             prefs.edit().remove("reminder_$id").apply()
             return
         }
@@ -249,28 +351,18 @@ object ChatClassReminders {
         val platform = parts[1]
         val link = parts[2]
 
-        val openIntent = PendingIntent.getActivity(
-            context,
-            id,
-            Intent(
-                Intent.ACTION_VIEW,
-                Uri.parse(link)
-            ),
-            PendingIntent.FLAG_UPDATE_CURRENT or
-                PendingIntent.FLAG_IMMUTABLE
-        )
-
         val manager = context.getSystemService(
             Context.NOTIFICATION_SERVICE
         ) as NotificationManager
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL,
-                "Chat class reminders",
-                NotificationManager.IMPORTANCE_HIGH
+            manager.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL,
+                    "Chat class reminders",
+                    NotificationManager.IMPORTANCE_HIGH
+                )
             )
-            manager.createNotificationChannel(channel)
         }
 
         val builder = if (
@@ -282,19 +374,58 @@ object ChatClassReminders {
             Notification.Builder(context)
         }
 
-        val notification = builder
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("Class starting: $className")
-            .setContentText("Tap to open $platform.")
-            .setContentIntent(openIntent)
-            .setAutoCancel(true)
-            .setPriority(Notification.PRIORITY_HIGH)
-            .build()
+        val notification = if (stage == STAGE_BEFORE) {
 
-        manager.notify(id, notification)
+            builder
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle("Class in 15 minutes 🎓")
+                .setContentText("$className on $platform")
+                .setAutoCancel(true)
+                .setPriority(Notification.PRIORITY_HIGH)
+                .build()
 
-        // Delete the one-time reminder after it fires.
-        prefs.edit().remove("reminder_$id").apply()
+        } else {
+
+            val openIntent = if (link.isNotBlank()) {
+                PendingIntent.getActivity(
+                    context,
+                    id,
+                    Intent(
+                        Intent.ACTION_VIEW,
+                        Uri.parse(link)
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    PendingIntent.FLAG_UPDATE_CURRENT or
+                        PendingIntent.FLAG_IMMUTABLE
+                )
+            } else {
+                null
+            }
+
+            builder
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle("Class starting now: $className")
+                .setContentText(
+                    if (link.isNotBlank()) {
+                        "Tap to open your $platform class."
+                    } else {
+                        "Your $platform class is starting now."
+                    }
+                )
+                .setContentIntent(openIntent)
+                .setAutoCancel(true)
+                .setPriority(Notification.PRIORITY_HIGH)
+                .build()
+        }
+
+        manager.notify(
+            if (stage == STAGE_BEFORE) id else id + 1,
+            notification
+        )
+
+        // Remove the saved reminder after the class-time notification.
+        if (stage == STAGE_START) {
+            prefs.edit().remove("reminder_$id").apply()
+        }
     }
 }
 
@@ -304,14 +435,26 @@ class ChatClassReminderReceiver : BroadcastReceiver() {
         context: Context,
         intent: Intent
     ) {
-        if (intent.action != "com.nemo.ai.CHAT_CLASS_REMINDER_FIRE") {
-            return
-        }
+        if (
+            intent.action !=
+            "com.nemo.ai.CHAT_CLASS_REMINDER_FIRE"
+        ) return
 
-        val id = intent.getIntExtra("chat_class_id", -1)
+        val id = intent.getIntExtra(
+            "chat_class_id",
+            -1
+        )
+
+        val stage = intent.getStringExtra(
+            "chat_class_stage"
+        ) ?: return
 
         if (id != -1) {
-            ChatClassReminders.deliver(context, id)
+            ChatClassReminders.deliver(
+                context,
+                id,
+                stage
+            )
         }
     }
 }
