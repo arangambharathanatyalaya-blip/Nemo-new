@@ -1,5 +1,4 @@
 
-<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!-- Permissions -->
@@ -18,7 +17,6 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
-    <!-- Google Calendar access -->
     <uses-permission android:name="android.permission.READ_CALENDAR" />
 
     <!-- Speech recognition and launcher queries -->
@@ -74,7 +72,7 @@
             android:exported="false"
             android:excludeFromRecents="true" />
 
-        <!-- Google Calendar permission activity -->
+        <!-- Calendar permission activity -->
         <activity
             android:name=".CalendarPermissionActivity"
             android:exported="false" />
@@ -101,7 +99,7 @@
             android:name=".ClassMeetingReminderReceiver"
             android:exported="false" />
 
-        <!-- Chat-created one-time class reminder receiver -->
+        <!-- New chat-created one-time class reminder receiver -->
         <receiver
             android:name=".ChatClassReminderReceiver"
             android:exported="false" />
