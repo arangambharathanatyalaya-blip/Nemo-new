@@ -1,4 +1,5 @@
 
+<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!-- Permissions -->
@@ -19,16 +20,29 @@
 
     <uses-permission android:name="android.permission.READ_CALENDAR" />
 
-    <!-- Speech recognition and launcher queries -->
+    <!-- App visibility: speech recognition and meeting apps -->
     <queries>
+
+        <!-- Speech recognition -->
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
 
+        <!-- Launcher apps -->
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+
+        <!-- Google Meet -->
+        <package android:name="com.google.android.apps.meetings" />
+
+        <!-- Zoom -->
+        <package android:name="us.zoom.videomeetings" />
+
+        <!-- Arattai -->
+        <package android:name="com.aratai.chat" />
+
     </queries>
 
     <application
@@ -99,7 +113,7 @@
             android:name=".ClassMeetingReminderReceiver"
             android:exported="false" />
 
-        <!-- New chat-created one-time class reminder receiver -->
+        <!-- Chat-created one-time class reminder receiver -->
         <receiver
             android:name=".ChatClassReminderReceiver"
             android:exported="false" />
