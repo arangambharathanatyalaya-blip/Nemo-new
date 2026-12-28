@@ -2,11 +2,11 @@
 package com.nemo.ai
 
 import android.app.AlarmManager
-import android.app.BroadcastReceiver
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -155,7 +155,6 @@ object ChatClassReminders {
         val className = details
             .replace(Regex("\\s+"), " ")
             .trim(' ', ',', '-', ':')
-
             .ifBlank { "Your class" }
 
         val id = UUID.randomUUID().hashCode()
@@ -294,7 +293,7 @@ object ChatClassReminders {
 
         manager.notify(id, notification)
 
-        // Remove the one-time reminder after it fires.
+        // Delete the one-time reminder after it fires.
         prefs.edit().remove("reminder_$id").apply()
     }
 }
