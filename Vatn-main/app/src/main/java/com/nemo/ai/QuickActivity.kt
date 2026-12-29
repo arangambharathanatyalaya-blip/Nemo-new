@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.Voice
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
@@ -17,7 +18,9 @@ import java.util.Locale
 
 class QuickActivity : Activity() {
 
-    private val dp: Float get() = resources.displayMetrics.density
+    private val dp: Float
+        get() = resources.displayMetrics.density
+
     private fun d(v: Int) = (v * dp).toInt()
 
     private var previewTts: TextToSpeech? = null
@@ -30,12 +33,17 @@ class QuickActivity : Activity() {
         super.onCreate(b)
 
         val mode = intent.getStringExtra("mode") ?: "type"
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(d(20), d(18), d(20), d(18))
         }
 
-        setContentView(ScrollView(this).apply { addView(root) })
+        setContentView(
+            ScrollView(this).apply {
+                addView(root)
+            }
+        )
 
         when (mode) {
             "type" -> typeUi(root, false)
@@ -57,7 +65,12 @@ class QuickActivity : Activity() {
     private fun placeSmall() {
         val m = resources.displayMetrics
         val w = minOf(d(300), (m.widthPixels * 0.9f).toInt())
-        window.setLayout(w, ViewGroup.LayoutParams.WRAP_CONTENT)
+
+        window.setLayout(
+            w,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+
         window.setDimAmount(0f)
 
         val bx = intent.getIntExtra("bx", -1)
@@ -66,14 +79,25 @@ class QuickActivity : Activity() {
 
         if (bx >= 0) {
             val a = window.attributes
+
             a.gravity = Gravity.TOP or Gravity.START
+
             a.x = (
-                if (bx > m.widthPixels / 2) bx - w - d(8)
-                else bx + bw + d(8)
-            ).coerceIn(d(4), maxOf(d(4), m.widthPixels - w - d(4)))
+                if (bx > m.widthPixels / 2) {
+                    bx - w - d(8)
+                } else {
+                    bx + bw + d(8)
+                }
+            ).coerceIn(
+                d(4),
+                maxOf(d(4), m.widthPixels - w - d(4))
+            )
 
             a.y = (by + bw / 2 - d(30))
-                .coerceIn(d(4), maxOf(d(4), m.heightPixels - d(120)))
+                .coerceIn(
+                    d(4),
+                    maxOf(d(4), m.heightPixels - d(120))
+                )
 
             window.attributes = a
         }
@@ -87,7 +111,12 @@ class QuickActivity : Activity() {
         }
 
         val e = EditText(this).apply {
-            hint = if (formula) "Formula topic..." else "Ask Nemo or \"timer 10 min\""
+            hint = if (formula) {
+                "Formula topic..."
+            } else {
+                "Ask Nemo or \"timer 10 min\""
+            }
+
             textSize = 14f
             imeOptions = EditorInfo.IME_ACTION_SEND
             isSingleLine = true
@@ -106,6 +135,7 @@ class QuickActivity : Activity() {
                         if (formula) "Formula sheet: $t" else t
                     )
             )
+
             finish()
         }
 
@@ -129,11 +159,15 @@ class QuickActivity : Activity() {
                 textSize = 18f
                 setTextColor(Color.WHITE)
                 gravity = Gravity.CENTER
+
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
                     setColor(Cfg.color(this@QuickActivity))
                 }
-                setOnClickListener { send() }
+
+                setOnClickListener {
+                    send()
+                }
             },
             LinearLayout.LayoutParams(d(38), d(38)).apply {
                 leftMargin = d(6)
@@ -146,6 +180,7 @@ class QuickActivity : Activity() {
             WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE or
                 WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
         )
+
         e.requestFocus()
     }
 
@@ -155,6 +190,7 @@ class QuickActivity : Activity() {
             gradientType = GradientDrawable.RADIAL_GRADIENT
             gradientRadius = d(30).toFloat()
             setGradientCenter(.32f, .28f)
+
             colors = if (c2 != 0) {
                 intArrayOf(
                     mixColor(c1, Color.WHITE, .45f),
@@ -170,10 +206,26 @@ class QuickActivity : Activity() {
             }
         }
 
-    private fun mixColor(a: Int, b: Int, amount: Float): Int {
-        val r = (Color.red(a) * (1 - amount) + Color.red(b) * amount).toInt()
-        val g = (Color.green(a) * (1 - amount) + Color.green(b) * amount).toInt()
-        val bl = (Color.blue(a) * (1 - amount) + Color.blue(b) * amount).toInt()
+    private fun mixColor(
+        a: Int,
+        b: Int,
+        amount: Float
+    ): Int {
+        val r = (
+            Color.red(a) * (1 - amount) +
+                Color.red(b) * amount
+            ).toInt()
+
+        val g = (
+            Color.green(a) * (1 - amount) +
+                Color.green(b) * amount
+            ).toInt()
+
+        val bl = (
+            Color.blue(a) * (1 - amount) +
+                Color.blue(b) * amount
+            ).toInt()
+
         return Color.rgb(r, g, bl)
     }
 
@@ -197,8 +249,10 @@ class QuickActivity : Activity() {
             SeekBar(this).apply {
                 this.max = max
                 progress = start
+
                 setOnSeekBarChangeListener(
                     object : SeekBar.OnSeekBarChangeListener {
+
                         override fun onProgressChanged(
                             s: SeekBar?,
                             p: Int,
@@ -207,8 +261,13 @@ class QuickActivity : Activity() {
                             if (fromUser) onChange(p)
                         }
 
-                        override fun onStartTrackingTouch(s: SeekBar?) {}
-                        override fun onStopTrackingTouch(s: SeekBar?) {}
+                        override fun onStartTrackingTouch(
+                            s: SeekBar?
+                        ) {}
+
+                        override fun onStopTrackingTouch(
+                            s: SeekBar?
+                        ) {}
                     }
                 )
             }
@@ -248,11 +307,13 @@ class QuickActivity : Activity() {
             Triple("Forest", 0xFF84CC16, 0xFF0F766E)
         )
 
-        root.addView(TextView(this).apply {
-            text = "Colour studio"
-            textSize = 20f
-            setTextColor(0xFF111111.toInt())
-        })
+        root.addView(
+            TextView(this).apply {
+                text = "Colour studio"
+                textSize = 20f
+                setTextColor(0xFF111111.toInt())
+            }
+        )
 
         val nameTv = TextView(this).apply {
             text = "Pick a colour"
@@ -260,6 +321,7 @@ class QuickActivity : Activity() {
             setTextColor(0xFF666666.toInt())
             setPadding(0, 0, 0, d(6))
         }
+
         root.addView(nameTv)
 
         val preview = BallView(this)
@@ -282,12 +344,14 @@ class QuickActivity : Activity() {
         )
 
         fun heading(t: String) {
-            root.addView(TextView(this).apply {
-                text = t
-                textSize = 12f
-                setTextColor(0xFF666666.toInt())
-                setPadding(0, d(14), 0, d(6))
-            })
+            root.addView(
+                TextView(this).apply {
+                    text = t
+                    textSize = 12f
+                    setTextColor(0xFF666666.toInt())
+                    setPadding(0, d(14), 0, d(6))
+                }
+            )
         }
 
         fun orbRow(items: List<Triple<String, Int, Int>>) {
@@ -297,19 +361,23 @@ class QuickActivity : Activity() {
             }
 
             items.forEach { (name, c1, c2) ->
-                row.addView(
-                    View(this).apply {
-                        background = orb2(c1, c2)
-                        setOnClickListener {
-                            p.edit()
-                                .putInt("color", c1)
-                                .putInt("color2", c2)
-                                .apply()
 
-                            nameTv.text = "Colour: $name"
-                            refresh()
-                        }
-                    },
+                val orb: View = View(this@QuickActivity).apply {
+                    background = orb2(c1, c2)
+
+                    setOnClickListener {
+                        p.edit()
+                            .putInt("color", c1)
+                            .putInt("color2", c2)
+                            .apply()
+
+                        nameTv.text = "Colour: $name"
+                        refresh()
+                    }
+                }
+
+                row.addView(
+                    orb,
                     LinearLayout.LayoutParams(d(36), d(36)).apply {
                         setMargins(d(5), 0, d(5), 0)
                     }
@@ -320,16 +388,30 @@ class QuickActivity : Activity() {
         }
 
         heading("Colours")
+
         solids.chunked(6).forEach { chunk ->
-            orbRow(chunk.map {
-                Triple(it.first, it.second.toInt(), 0)
-            })
+            orbRow(
+                chunk.map {
+                    Triple(
+                        it.first,
+                        it.second.toInt(),
+                        0
+                    )
+                }
+            )
         }
 
         heading("Dual-tone themes")
-        orbRow(duals.map {
-            Triple(it.first, it.second.toInt(), it.third.toInt())
-        })
+
+        orbRow(
+            duals.map {
+                Triple(
+                    it.first,
+                    it.second.toInt(),
+                    it.third.toInt()
+                )
+            }
+        )
 
         heading("Mix your own")
 
@@ -341,7 +423,11 @@ class QuickActivity : Activity() {
 
         fun applySolid() {
             val c = Color.HSVToColor(
-                floatArrayOf(hueV.toFloat(), .85f, briV / 100f)
+                floatArrayOf(
+                    hueV.toFloat(),
+                    .85f,
+                    briV / 100f
+                )
             )
 
             p.edit()
@@ -387,6 +473,7 @@ class QuickActivity : Activity() {
                 "Dots" to "dots",
                 "Plain" to "plain"
             ).forEach { (n, v) ->
+
                 val on = Cfg.get(this, "pattern") == v
 
                 patRow.addView(
@@ -394,18 +481,26 @@ class QuickActivity : Activity() {
                         text = n
                         textSize = 14f
                         setPadding(d(16), d(7), d(16), d(7))
+
                         setTextColor(
-                            if (on) Color.WHITE else 0xFF222222.toInt()
+                            if (on) Color.WHITE
+                            else 0xFF222222.toInt()
                         )
+
                         background = GradientDrawable().apply {
                             cornerRadius = d(20).toFloat()
+
                             setColor(
                                 if (on) Cfg.color(this@QuickActivity)
                                 else 0xFFEAEAF0.toInt()
                             )
                         }
+
                         setOnClickListener {
-                            p.edit().putString("pattern", v).apply()
+                            p.edit()
+                                .putString("pattern", v)
+                                .apply()
+
                             refresh()
                             drawPat()
                         }
@@ -428,12 +523,15 @@ class QuickActivity : Activity() {
         root.removeAllViews()
 
         Cfg.rows.forEach { (title, key, opts) ->
-            root.addView(TextView(this).apply {
-                text = title
-                textSize = 12f
-                setTextColor(0xFF666666.toInt())
-                setPadding(0, d(10), 0, d(4))
-            })
+
+            root.addView(
+                TextView(this).apply {
+                    text = title
+                    textSize = 12f
+                    setTextColor(0xFF666666.toInt())
+                    setPadding(0, d(10), 0, d(4))
+                }
+            )
 
             val hs = HorizontalScrollView(this)
             val row = LinearLayout(this)
@@ -442,6 +540,7 @@ class QuickActivity : Activity() {
             root.addView(hs)
 
             opts.forEach { (name, v) ->
+
                 val on = Cfg.get(this, key) == v
 
                 row.addView(
@@ -449,21 +548,27 @@ class QuickActivity : Activity() {
                         text = name
                         textSize = 14f
                         setPadding(d(14), d(7), d(14), d(7))
+
                         setTextColor(
-                            if (on) Color.WHITE else 0xFF222222.toInt()
+                            if (on) Color.WHITE
+                            else 0xFF222222.toInt()
                         )
+
                         background = GradientDrawable().apply {
                             cornerRadius = d(20).toFloat()
+
                             setColor(
                                 if (on) Cfg.color(this@QuickActivity)
                                 else 0xFFEAEAF0.toInt()
                             )
                         }
+
                         setOnClickListener {
                             Cfg.p(this@QuickActivity)
                                 .edit()
                                 .putString(key, v)
                                 .apply()
+
                             settingsUi(root)
                         }
                     },
@@ -481,53 +586,66 @@ class QuickActivity : Activity() {
 
         val notes = Mem.notes(this)
 
-        root.addView(TextView(this).apply {
-            text = if (notes.isEmpty()) {
-                "🧠 Saved notes: none yet (say \"Nemo, remember ...\")"
-            } else {
-                "🧠 Nemo remembers:\n" +
-                    notes.joinToString("\n") { "• $it" }
-            }
+        root.addView(
+            TextView(this).apply {
+                text = if (notes.isEmpty()) {
+                    "🧠 Saved notes: none yet (say \"Nemo, remember ...\")"
+                } else {
+                    "🧠 Nemo remembers:\n" +
+                        notes.joinToString("\n") { "• $it" }
+                }
 
-            textSize = 12f
-            setTextColor(0xFF444444.toInt())
-            setPadding(0, d(12), 0, d(6))
-        })
-
-        root.addView(Button(this).apply {
-            text = "Clear chat history"
-            setOnClickListener {
-                Brain.clear(this@QuickActivity)
-                Toast.makeText(
-                    this@QuickActivity,
-                    "Chat history cleared",
-                    Toast.LENGTH_SHORT
-                ).show()
+                textSize = 12f
+                setTextColor(0xFF444444.toInt())
+                setPadding(0, d(12), 0, d(6))
             }
-        })
+        )
 
-        root.addView(Button(this).apply {
-            text = "Forget my saved notes"
-            setOnClickListener {
-                Mem.clear(this@QuickActivity)
-                settingsUi(root)
+        root.addView(
+            Button(this).apply {
+                text = "Clear chat history"
+
+                setOnClickListener {
+                    Brain.clear(this@QuickActivity)
+
+                    Toast.makeText(
+                        this@QuickActivity,
+                        "Chat history cleared",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
             }
-        })
+        )
+
+        root.addView(
+            Button(this).apply {
+                text = "Forget my saved notes"
+
+                setOnClickListener {
+                    Mem.clear(this@QuickActivity)
+                    settingsUi(root)
+                }
+            }
+        )
     }
 
     private fun voiceStudio(root: LinearLayout) {
-        root.addView(TextView(this).apply {
-            text = "🎙️ Nemo voice studio"
-            textSize = 20f
-            setTextColor(0xFF111111.toInt())
-            setPadding(0, d(18), 0, d(5))
-        })
+        root.addView(
+            TextView(this).apply {
+                text = "🎙️ Nemo voice studio"
+                textSize = 20f
+                setTextColor(0xFF111111.toInt())
+                setPadding(0, d(18), 0, d(5))
+            }
+        )
 
-        root.addView(TextView(this).apply {
-            text = "Choose an installed speech voice and preview it."
-            textSize = 12f
-            setTextColor(0xFF666666.toInt())
-        })
+        root.addView(
+            TextView(this).apply {
+                text = "Choose an installed speech voice and preview it."
+                textSize = 12f
+                setTextColor(0xFF666666.toInt())
+            }
+        )
 
         voiceStatus = TextView(this).apply {
             text = "Loading available voices..."
@@ -535,63 +653,76 @@ class QuickActivity : Activity() {
             setTextColor(0xFF444444.toInt())
             setPadding(0, d(8), 0, d(8))
         }
+
         root.addView(voiceStatus)
 
         voiceList = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
+
         root.addView(voiceList)
 
-        root.addView(Button(this).apply {
-            text = "Preview selected voice"
-            setOnClickListener {
-                val voice = selectedVoice
-                val tts = previewTts
+        root.addView(
+            Button(this).apply {
+                text = "Preview selected voice"
 
-                if (!ttsReady || tts == null) {
-                    voiceStatus?.text = "Speech engine is not ready yet."
-                    return@setOnClickListener
+                setOnClickListener {
+                    val voice = selectedVoice
+                    val tts = previewTts
+
+                    if (!ttsReady || tts == null) {
+                        voiceStatus?.text =
+                            "Speech engine is not ready yet."
+                        return@setOnClickListener
+                    }
+
+                    if (voice != null) {
+                        tts.voice = voice
+                    }
+
+                    tts.setSpeechRate(
+                        Cfg.get(
+                            this@QuickActivity,
+                            "vspeed"
+                        ).toFloatOrNull() ?: 1f
+                    )
+
+                    tts.speak(
+                        "Hello! I am Nemo. How can I help you today?",
+                        TextToSpeech.QUEUE_FLUSH,
+                        null,
+                        "nemo_voice_preview"
+                    )
                 }
+            }
+        )
 
-                if (voice != null) {
-                    tts.voice = voice
+        root.addView(
+            Button(this).apply {
+                text = "Use Android default voice"
+
+                setOnClickListener {
+                    Cfg.p(this@QuickActivity)
+                        .edit()
+                        .remove("ttsVoice")
+                        .apply()
+
+                    selectedVoice = null
+
+                    voiceStatus?.text =
+                        "Android default voice selected. Save is automatic."
+
+                    Toast.makeText(
+                        this@QuickActivity,
+                        "Default voice selected",
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
-
-                tts.setSpeechRate(
-                    Cfg.get(this@QuickActivity, "vspeed")
-                        .toFloatOrNull() ?: 1f
-                )
-
-                tts.speak(
-                    "Hello! I am Nemo. How can I help you today?",
-                    TextToSpeech.QUEUE_FLUSH,
-                    null,
-                    "nemo_voice_preview"
-                )
             }
-        })
-
-        root.addView(Button(this).apply {
-            text = "Use Android default voice"
-            setOnClickListener {
-                Cfg.p(this@QuickActivity)
-                    .edit()
-                    .remove("ttsVoice")
-                    .apply()
-
-                selectedVoice = null
-                voiceStatus?.text =
-                    "Android default voice selected. Save is automatic."
-
-                Toast.makeText(
-                    this@QuickActivity,
-                    "Default voice selected",
-                    Toast.LENGTH_SHORT
-                ).show()
-            }
-        })
+        )
 
         previewTts = TextToSpeech(this) { status ->
+
             if (status != TextToSpeech.SUCCESS) {
                 voiceStatus?.text =
                     "Could not initialise the speech engine."
@@ -610,7 +741,9 @@ class QuickActivity : Activity() {
         container.removeAllViews()
 
         val voices = tts.voices
-            ?.filter { it.locale.language.isNotBlank() }
+            ?.filter {
+                it.locale.language.isNotBlank()
+            }
             ?.sortedWith(
                 compareBy<Voice>(
                     { it.locale.displayLanguage },
@@ -626,7 +759,8 @@ class QuickActivity : Activity() {
             return
         }
 
-        val savedName = Cfg.p(this).getString("ttsVoice", null)
+        val savedName = Cfg.p(this)
+            .getString("ttsVoice", null)
 
         selectedVoice = voices.firstOrNull {
             it.name == savedName
@@ -636,19 +770,26 @@ class QuickActivity : Activity() {
             "${voices.size} installed voices found. Select one to preview."
 
         voices.forEach { voice ->
-            val localeName = voice.locale.getDisplayName(Locale.getDefault())
-            val isSelected = selectedVoice?.name == voice.name
+
+            val localeName =
+                voice.locale.getDisplayName(Locale.getDefault())
+
+            val isSelected =
+                selectedVoice?.name == voice.name
 
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(d(12), d(9), d(12), d(9))
+
                 background = GradientDrawable().apply {
                     cornerRadius = d(12).toFloat()
+
                     setColor(
                         if (isSelected) 0xFFE3EAFE.toInt()
                         else 0xFFF0F0F0.toInt()
                     )
                 }
+
                 setOnClickListener {
                     selectedVoice = voice
 
@@ -664,26 +805,32 @@ class QuickActivity : Activity() {
                 }
             }
 
-            row.addView(TextView(this).apply {
-                text = if (isSelected) {
-                    "✓ ${voice.name}"
-                } else {
-                    voice.name
-                }
-                textSize = 13f
-                setTextColor(0xFF222222.toInt())
-            })
-
-            row.addView(TextView(this).apply {
-                text = localeName +
-                    if (voice.isNetworkConnectionRequired) {
-                        " · Network required"
+            row.addView(
+                TextView(this).apply {
+                    text = if (isSelected) {
+                        "✓ ${voice.name}"
                     } else {
-                        " · On-device"
+                        voice.name
                     }
-                textSize = 11f
-                setTextColor(0xFF666666.toInt())
-            })
+
+                    textSize = 13f
+                    setTextColor(0xFF222222.toInt())
+                }
+            )
+
+            row.addView(
+                TextView(this).apply {
+                    text = localeName +
+                        if (voice.isNetworkConnectionRequired) {
+                            " · Network required"
+                        } else {
+                            " · On-device"
+                        }
+
+                    textSize = 11f
+                    setTextColor(0xFF666666.toInt())
+                }
+            )
 
             container.addView(
                 row,
