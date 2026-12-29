@@ -1,709 +1,1847 @@
 
 package com.nemo.ai
 
-import android.app.Activity
-import android.content.Intent
-import android.graphics.Color
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.*
+import android.content.*
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.content.res.Configuration
+import android.graphics.*
 import android.graphics.drawable.GradientDrawable
-import android.os.Bundle
-import android.view.Gravity
-import android.view.View
-import android.view.ViewGroup
-import android.view.WindowManager
-import android.view.inputmethod.EditorInfo
+import android.media.AudioManager
+import android.net.Uri
+import android.os.*
+import android.provider.Settings
+import android.provider.MediaStore
+import android.util.Base64
+import android.speech.*
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.view.*
+import android.view.animation.OvershootInterpolator
+import android.webkit.*
 import android.widget.*
+import org.json.JSONObject
+import java.util.Locale
+import kotlin.math.*
 
-class QuickActivity : Activity() {
+class OverlayService : Service() {
+    private lateinit var wm: WindowManager
+    private lateinit var prefs: SharedPreferences
+    private lateinit var ball: BallView
+    private lateinit var ballLp: WindowManager.LayoutParams
+    private val h = Handler(Looper.getMainLooper())
+    private val dp: Float get() = resources.displayMetrics.density
 
-    private val dp: Float
-        get() = resources.displayMetrics.density
+    private val FL =
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+        WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
 
-    private fun d(v: Int) = (v * dp).toInt()
+    private val TYPE = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
 
-    override fun onCreate(b: Bundle?) {
-        super.onCreate(b)
+    private var menu: FrameLayout? = null
+    private var bubble: FrameLayout? = null
+    private var bubbleLp: WindowManager.LayoutParams? = null
+    private var bubbleW = 0
+    private var lastH = 0
+    private var fullBubble = false
+    private var web: WebView? = null
+    private var webReady = false
+    private var shown = false
+    private val pending = ArrayList<String>()
+    private var lastQ = ""
+    private var lastO: JSONObject? = null
+    private var lastUri: Uri? = null
+    private var lastMime = ""
 
-        val mode = intent.getStringExtra("mode") ?: "type"
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var rec: SpeechRecognizer? = null
+    private var listening = false
+    private var paused = false
+    private var awake = false
+    private var busy = false
+    private var timer: TimerOverlay? = null
+    private var lastVoice = "wake"
+    private var beepMuted = false
 
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(d(20), d(18), d(20), d(18))
+    private val am by lazy {
+        getSystemService(AUDIO_SERVICE) as AudioManager
+    }
+
+    private val prefL =
+        SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            applyPrefs()
+            if (key != null && key in Reminders.KEYS) {
+                Reminders.applySettings(this)
+                if (key == "classrem" && Cfg.get(this, "classrem") != "off") {
+                    Reminders.refreshClassesNow(applicationContext)
+                }
+            }
         }
 
-        setContentView(ScrollView(this).apply {
-            addView(root)
-        })
+    private var downX = 0f
+    private var downY = 0f
+    private var startX = 0
+    private var startY = 0
+    private var moved = false
+    private var longFired = false
 
-        when (mode) {
-            "type" -> typeUi(root, false)
-            "formula" -> typeUi(root, true)
-            "colour" -> colourUi(root)
-            else -> settingsUi(root)
+    private val longRun = Runnable {
+        if (!moved) {
+            longFired = true
+            ball.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            showMenu()
+        }
+    }
+
+    override fun onBind(i: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+
+        wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        prefs = Cfg.p(this)
+
+        try {
+            startFg()
+        } catch (e: Exception) {
+            stopSelf()
+            return
         }
 
-        if (mode == "type" || mode == "formula") {
-            placeSmall()
+        if (!Settings.canDrawOverlays(this)) {
+            stopSelf()
+            return
+        }
+
+        ball = BallView(this)
+        applyLook()
+
+        val sz = ballSize()
+        val s = screen()
+
+        ballLp = WindowManager.LayoutParams(
+            sz, sz, TYPE, FL, PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = s.x - sz
+            y = (s.y * .55f).toInt()
+        }
+
+        ball.setOnTouchListener { _, e -> touch(e) }
+        wm.addView(ball, ballLp)
+
+        prefs.registerOnSharedPreferenceChangeListener(prefL)
+        initTts()
+        try { Reminders.rearm(this) } catch (_: Exception) {}
+
+        lastVoice = Cfg.get(this, "voice")
+
+        if (
+            lastVoice == "wake" &&
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            listening = true
+            startRec()
+        }
+    }
+
+    override fun onStartCommand(
+        i: Intent?,
+        f: Int,
+        id: Int
+    ): Int {
+        when (i?.action) {
+            "STOP" -> {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+
+            "ASK" -> i.getStringExtra("text")?.let {
+                if (::ball.isInitialized) ask(it)
+            }
+
+            "SHOW" -> i.getStringExtra("kind")?.let {
+                if (::ball.isInitialized) showNotif(it)
+            }
+
+            "PHOTO" -> i.getStringExtra("uri")?.let { value ->
+                if (::ball.isInitialized) askPhoto(Uri.parse(value))
+            }
+        }
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        h.removeCallbacksAndMessages(null)
+
+        try {
+            prefs.unregisterOnSharedPreferenceChangeListener(prefL)
+        } catch (_: Exception) {}
+
+        closeMenu()
+        hideBubble()
+        timer?.stop()
+        muteBeep(false)
+        rec?.destroy()
+        tts?.shutdown()
+        web?.destroy()
+
+        if (::ball.isInitialized) {
+            try {
+                wm.removeView(ball)
+            } catch (_: Exception) {}
+        }
+
+        super.onDestroy()
+    }
+
+    private fun startFg() {
+        val nm = getSystemService(NotificationManager::class.java)
+
+        nm.createNotificationChannel(
+            NotificationChannel(
+                "nemo",
+                "Nemo",
+                NotificationManager.IMPORTANCE_LOW
+            )
+        )
+
+        val stop = PendingIntent.getService(
+            this,
+            1,
+            Intent(this, OverlayService::class.java).setAction("STOP"),
+            PendingIntent.FLAG_IMMUTABLE
+        )
+
+        @Suppress("DEPRECATION")
+        val n = Notification.Builder(this, "nemo")
+            .setContentTitle("Nemo is active")
+            .setContentText("Long-press the ball for options")
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .addAction(
+                Notification.Action.Builder(
+                    android.R.drawable.ic_delete,
+                    "Stop",
+                    stop
+                ).build()
+            )
+            .setOngoing(true)
+            .build()
+
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(
+                1,
+                n,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            )
         } else {
-            window.setLayout(
-                (resources.displayMetrics.widthPixels * 0.92f).toInt(),
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
+            startForeground(1, n)
         }
     }
 
-    private fun placeSmall() {
-        val m = resources.displayMetrics
-        val w = minOf(d(300), (m.widthPixels * 0.9f).toInt())
-
-        window.setLayout(w, ViewGroup.LayoutParams.WRAP_CONTENT)
-        window.setDimAmount(0f)
-
-        val bx = intent.getIntExtra("bx", -1)
-        val by = intent.getIntExtra("by", -1)
-        val bw = intent.getIntExtra("bw", 0)
-
-        if (bx >= 0) {
-            val a = window.attributes
-            a.gravity = Gravity.TOP or Gravity.START
-
-            a.x = (
-                if (bx > m.widthPixels / 2) bx - w - d(8)
-                else bx + bw + d(8)
-            ).coerceIn(d(4), maxOf(d(4), m.widthPixels - w - d(4)))
-
-            a.y = (by + bw / 2 - d(30))
-                .coerceIn(d(4), maxOf(d(4), m.heightPixels - d(120)))
-
-            window.attributes = a
-        }
+    @Suppress("DEPRECATION")
+    private fun screen(): Point {
+        val p = Point()
+        wm.defaultDisplay.getRealSize(p)
+        return p
     }
 
-    private fun typeUi(root: LinearLayout, formula: Boolean) {
-        root.setPadding(d(10), d(8), d(10), d(8))
+    private fun ballSize() =
+        (110 * dp * Cfg.get(this, "size").toFloat()).toInt()
 
-        val row = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-        }
-
-        val e = EditText(this).apply {
-            hint = if (formula) "Formula topic..."
-            else "Ask Nemo or \"timer 10 min\""
-
-            textSize = 14f
-            imeOptions = EditorInfo.IME_ACTION_SEND
-            isSingleLine = true
-            setPadding(d(6), d(6), d(6), d(6))
-        }
-
-        fun send() {
-            val t = e.text.toString().trim()
-            if (t.isEmpty()) return
-
-            startService(
-                Intent(this, OverlayService::class.java)
-                    .setAction("ASK")
-                    .putExtra(
-                        "text",
-                        if (formula) "Formula sheet: $t" else t
-                    )
-            )
-            finish()
-        }
-
-        e.setOnEditorActionListener { _, _, _ ->
-            send()
-            true
-        }
-
-        row.addView(
-            e,
-            LinearLayout.LayoutParams(
-                0,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                1f
-            )
-        )
-
-        row.addView(
-            TextView(this).apply {
-                text = "\u27a4"
-                textSize = 18f
-                setTextColor(Color.WHITE)
-                gravity = Gravity.CENTER
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(Cfg.color(this@QuickActivity))
-                }
-                setOnClickListener { send() }
-            },
-            LinearLayout.LayoutParams(d(38), d(38)).apply {
-                leftMargin = d(6)
-            }
-        )
-
-        root.addView(row)
-
-        window.setSoftInputMode(
-            WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE or
-                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
-        )
-        e.requestFocus()
+    /** Swaps the default "vats" for the nickname you chose (Call me: bro / boss / ...). */
+    private fun nk(s: String): String {
+        val n = Cfg.get(this, "nick")
+        return if (n == "vats") s else s.replace(Regex("\\bvats\\b", RegexOption.IGNORE_CASE), n)
     }
 
-    private fun mixColor(a: Int, b: Int, amount: Float): Int {
-        val f = amount.coerceIn(0f, 1f)
-        return Color.rgb(
-            (Color.red(a) * (1 - f) + Color.red(b) * f).toInt(),
-            (Color.green(a) * (1 - f) + Color.green(b) * f).toInt(),
-            (Color.blue(a) * (1 - f) + Color.blue(b) * f).toInt()
-        )
+    private fun nickFix(o: JSONObject): JSONObject {
+        if (Cfg.get(this, "nick") == "vats") return o
+        for (k in listOf("say", "doc")) if (o.has(k)) o.put(k, nk(o.optString(k)))
+        return o
     }
 
-    private fun orb2(c1: Int, c2: Int = 0) =
-        GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            gradientType = GradientDrawable.RADIAL_GRADIENT
-            gradientRadius = d(30).toFloat()
-            setGradientCenter(.32f, .28f)
+    private fun toast(s: String) =
+        Toast.makeText(this, nk(s), Toast.LENGTH_SHORT).show()
 
-            colors = if (c2 != 0) {
-                intArrayOf(
-                    mixColor(c1, Color.WHITE, .45f),
-                    c1,
-                    c2
-                )
-            } else {
-                intArrayOf(
-                    mixColor(c1, Color.WHITE, .5f),
-                    c1,
-                    mixColor(c1, Color.BLACK, .6f)
-                )
+    private fun dark() =
+        (resources.configuration.uiMode and
+            Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+
+    private fun hex(c: Int) =
+        String.format("#%06X", 0xFFFFFF and c)
+
+    private fun setState(s: Int) {
+        ball.state = s
+    }
+
+    private fun applyLook() {
+        ball.tint = Cfg.color(this)
+        ball.tint2 = Cfg.color2(this)
+        ball.glow = Cfg.glow(this)
+        ball.pattern = Cfg.get(this, "pattern")
+    }
+
+    private fun applyPrefs() {
+        applyLook()
+
+        val sz = ballSize()
+        if (sz != ballLp.width) {
+            ballLp.width = sz
+            ballLp.height = sz
+            try {
+                wm.updateViewLayout(ball, ballLp)
+            } catch (_: Exception) {}
+        }
+
+        js("setup('${hex(ball.tint)}',${dark()})")
+
+        if (ttsReady) {
+            applyTtsVoice()
+        }
+
+        val v = Cfg.get(this, "voice")
+
+        if (v != lastVoice) {
+            lastVoice = v
+
+            if (v == "tap" && listening) {
+                listening = false
+                rec?.destroy()
+                rec = null
+                muteBeep(false)
+            } else if (
+                v == "wake" &&
+                !listening &&
+                checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                listening = true
+                startRec()
             }
         }
 
-    private fun slider(
-        root: LinearLayout,
-        label: String,
-        max: Int,
-        start: Int,
-        onChange: (Int) -> Unit
-    ) {
-        root.addView(TextView(this).apply {
-            text = label
-            textSize = 12f
-            setTextColor(0xFF666666.toInt())
-            setPadding(0, d(6), 0, d(2))
-        })
-
-        root.addView(SeekBar(this).apply {
-            this.max = max
-            progress = start.coerceIn(0, max)
-
-            setOnSeekBarChangeListener(
-                object : SeekBar.OnSeekBarChangeListener {
-                    override fun onProgressChanged(
-                        s: SeekBar?,
-                        value: Int,
-                        fromUser: Boolean
-                    ) {
-                        if (fromUser) onChange(value)
-                    }
-
-                    override fun onStartTrackingTouch(s: SeekBar?) {}
-                    override fun onStopTrackingTouch(s: SeekBar?) {}
-                }
-            )
-        })
+        if (listening) {
+            rec?.cancel()
+            again(400L)
+        }
     }
 
-    private fun colourUi(root: LinearLayout) {
-        val p = Cfg.p(this)
+    // ---------- touch ----------
 
-        val solids = listOf(
-            "Ocean" to 0xFF4F7CFF.toInt(),
-            "Sky" to 0xFF38BDF8.toInt(),
-            "Cyan" to 0xFF22D3EE.toInt(),
-            "Mint" to 0xFF00C2A8.toInt(),
-            "Emerald" to 0xFF10B981.toInt(),
-            "Lime" to 0xFF84CC16.toInt(),
-            "Amber" to 0xFFFFB020.toInt(),
-            "Gold" to 0xFFFACC15.toInt(),
-            "Ember" to 0xFFFF6B35.toInt(),
-            "Crimson" to 0xFFE11D48.toInt(),
-            "Rose" to 0xFFFF5C8A.toInt(),
-            "Pink" to 0xFFF472B6.toInt(),
-            "Violet" to 0xFF9B6BFF.toInt(),
-            "Indigo" to 0xFF6366F1.toInt(),
-            "Purple" to 0xFFC026D3.toInt(),
-            "Slate" to 0xFF64748B.toInt(),
-            "Pearl" to 0xFFE5E7EB.toInt(),
-            "Onyx" to 0xFF1F2937.toInt(),
-            "Ruby" to 0xFFDC2626.toInt(),
-            "Ice" to 0xFFBAE6FD.toInt(),
-            "Teal" to 0xFF0D9488.toInt(),
-            "Lavender" to 0xFFC4B5FD.toInt(),
-            "Coral" to 0xFFFB7185.toInt(),
-            "Copper" to 0xFFB87333.toInt()
+    private fun touch(e: MotionEvent): Boolean {
+        when (e.action) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = e.rawX
+                downY = e.rawY
+                startX = ballLp.x
+                startY = ballLp.y
+                moved = false
+                longFired = false
+                h.postDelayed(longRun, 480)
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                val dx = e.rawX - downX
+                val dy = e.rawY - downY
+
+                if (
+                    !moved &&
+                    !longFired &&
+                    abs(dx) + abs(dy) > 20 * dp
+                ) {
+                    moved = true
+                    h.removeCallbacks(longRun)
+                    closeMenu()
+                }
+
+                if (moved) {
+                    val s = screen()
+                    ballLp.x = (startX + dx).toInt()
+                        .coerceIn(0, s.x - ballLp.width)
+                    ballLp.y = (startY + dy).toInt()
+                        .coerceIn(0, s.y - ballLp.height)
+
+                    wm.updateViewLayout(ball, ballLp)
+
+                    if (shown) placeBubble()
+                }
+            }
+
+            MotionEvent.ACTION_UP,
+            MotionEvent.ACTION_CANCEL -> {
+                h.removeCallbacks(longRun)
+
+                if (
+                    e.action == MotionEvent.ACTION_UP &&
+                    !moved &&
+                    !longFired
+                ) {
+                    tapOrDouble()
+                }
+            }
+        }
+
+        return true
+    }
+
+    private var tapRun: Runnable? = null
+
+    private fun tapOrDouble() {
+        val r = tapRun
+
+        if (r != null) {
+            h.removeCallbacks(r)
+            tapRun = null
+            doubleTap()
+            return
+        }
+
+        val run = Runnable {
+            tapRun = null
+            singleTap()
+        }
+
+        tapRun = run
+        h.postDelayed(run, 280)
+    }
+
+    private fun doubleTap() {
+        if (shown) {
+            hideBubble()
+            return
+        }
+
+        val e = History.last(this)
+
+        if (e == null) {
+            toast("No previous chat yet, vats")
+            return
+        }
+
+        val o = try {
+            JSONObject(e.optString("o"))
+        } catch (_: Exception) {
+            JSONObject().put(
+                "say",
+                "Sorry vats, I could not open the last chat."
+            )
+        }
+
+        render("Previous: " + e.optString("q"), o)
+    }
+
+    private fun singleTap() {
+        if (menu != null) {
+            closeMenu()
+            return
+        }
+
+        if (shown) {
+            hideBubble()
+            return
+        }
+
+        if (Cfg.get(this, "voice") == "tap") {
+            talkOnce()
+            return
+        }
+
+        if (bubble == null) launchQuick("type")
+        else showBubbleWindow()
+    }
+
+    private fun launchQuick(mode: String) {
+        startActivity(
+            Intent(this, QuickActivity::class.java)
+                .putExtra("mode", mode)
+                .putExtra("bx", ballLp.x)
+                .putExtra("by", ballLp.y)
+                .putExtra("bw", ballLp.width)
+                .addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_NO_ANIMATION
+                )
+        )
+    }
+
+    // ---------- radial menu ----------
+
+    private fun showMenu() {
+        closeMenu()
+        hideBubble()
+
+        val s = screen()
+        val root = FrameLayout(this)
+        root.setBackgroundColor(0x33000000)
+        root.setOnClickListener { closeMenu() }
+
+        val cx = ballLp.x + ballLp.width / 2f
+        val cy = ballLp.y + ballLp.height / 2f
+        val a0 = atan2(s.y / 2f - cy, s.x / 2f - cx)
+
+        val spread = floatArrayOf(-100f, -75f, -50f, -25f, 0f, 25f, 50f, 75f, 100f)
+
+        val items = listOf(
+            "⌨️" to "Type",
+            "🎙️" to "Voice",
+            "🎨" to "Colour",
+            "📝" to "Quiz",
+            "📐" to "Formulas",
+            "📰" to "News",
+            "👁️" to "Screen",
+            "🖼️" to "Photo",
+            "⚙️" to "More"
         )
 
-        val duals = listOf(
-            Triple("Aurora", 0xFF22D3EE.toInt(), 0xFF9B6BFF.toInt()),
-            Triple("Sunset", 0xFFFF6B35.toInt(), 0xFFE11D48.toInt()),
-            Triple("Galaxy", 0xFF6366F1.toInt(), 0xFFC026D3.toInt()),
-            Triple("Lagoon", 0xFF00C2A8.toInt(), 0xFF4F7CFF.toInt()),
-            Triple("Candy", 0xFFFF5C8A.toInt(), 0xFFFFB020.toInt()),
-            Triple("Forest", 0xFF84CC16.toInt(), 0xFF0F766E.toInt()),
-            Triple("Arctic", 0xFFBAE6FD.toInt(), 0xFF2563EB.toInt()),
-            Triple("Royal", 0xFF7C3AED.toInt(), 0xFFF0ABFC.toInt()),
-            Triple("Fire", 0xFFF97316.toInt(), 0xFFFACC15.toInt()),
-            Triple("Oceanic", 0xFF0E7490.toInt(), 0xFF2DD4BF.toInt())
-        )
+        val iw = (56 * dp).toInt()
+        val circle = (48 * dp).toInt()
 
-        root.addView(TextView(this).apply {
-            text = "Colour Studio"
-            textSize = 21f
-            setTextColor(0xFF111111.toInt())
-        })
+        items.forEachIndexed { i, (emo, label) ->
+            val a = a0 + Math.toRadians(spread[i].toDouble()).toFloat()
 
-        val nameTv = TextView(this).apply {
-            text = "Customise your Nemo orb"
-            textSize = 13f
-            setTextColor(0xFF666666.toInt())
-            setPadding(0, 0, 0, d(8))
-        }
-        root.addView(nameTv)
+            val x = (
+                cx + 125 * dp * cos(a) - iw / 2f
+            ).coerceIn(6 * dp, s.x - iw - 6 * dp)
 
-        var baseColor = p.getInt("baseColor", Cfg.color(this))
-        var baseColor2 = p.getInt("baseColor2", Cfg.color2(this))
+            val y = (
+                cy + 125 * dp * sin(a) - iw / 2f
+            ).coerceIn(6 * dp, s.y - iw - 24 * dp)
 
-        var brightness = p.getInt("brightness", 100)
-            .coerceIn(35, 100)
-
-        fun adjust(color: Int): Int {
-            val hsv = FloatArray(3)
-            Color.colorToHSV(color, hsv)
-            hsv[2] = (hsv[2] * brightness / 100f).coerceIn(0f, 1f)
-            return Color.HSVToColor(Color.alpha(color), hsv)
-        }
-
-        val preview = BallView(this)
-
-        fun refreshPreview() {
-            preview.tint = Cfg.color(this)
-            preview.tint2 = Cfg.color2(this)
-            preview.glow = Cfg.glow(this)
-            preview.pattern = Cfg.get(this, "pattern")
-            preview.invalidate()
-        }
-
-        fun saveColours() {
-            val c1 = adjust(baseColor)
-            val c2 = if (baseColor2 == 0) 0 else adjust(baseColor2)
-
-            p.edit()
-                .putInt("baseColor", baseColor)
-                .putInt("baseColor2", baseColor2)
-                .putInt("color", c1)
-                .putInt("color2", c2)
-                .putInt("brightness", brightness)
-                .apply()
-
-            refreshPreview()
-        }
-
-        refreshPreview()
-
-        root.addView(
-            preview,
-            LinearLayout.LayoutParams(d(150), d(150)).apply {
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
             }
+
+            item.addView(
+                TextView(this).apply {
+                    text = emo
+                    textSize = 20f
+                    gravity = Gravity.CENTER
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(0xE61E212B.toInt())
+                        setStroke(
+                            (2 * dp).toInt(),
+                            Cfg.color(this@OverlayService)
+                        )
+                    }
+                },
+                LinearLayout.LayoutParams(circle, circle)
+            )
+
+            item.addView(
+                TextView(this).apply {
+                    text = label
+                    textSize = 10f
+                    setTextColor(Color.WHITE)
+                    gravity = Gravity.CENTER
+                    setShadowLayer(4f, 0f, 0f, Color.BLACK)
+                }
+            )
+
+            item.setOnClickListener {
+                closeMenu()
+                onMenu(i)
+            }
+
+            root.addView(
+                item,
+                FrameLayout.LayoutParams(
+                    iw,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    leftMargin = x.toInt()
+                    topMargin = y.toInt()
+                }
+            )
+
+            item.translationX = cx - x - iw / 2f
+            item.translationY = cy - y - iw / 2f
+            item.scaleX = .2f
+            item.scaleY = .2f
+            item.alpha = 0f
+
+            item.animate()
+                .translationX(0f)
+                .translationY(0f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .alpha(1f)
+                .setStartDelay(i * 40L)
+                .setDuration(300)
+                .setInterpolator(OvershootInterpolator())
+                .start()
+        }
+
+        val lp = WindowManager.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            TYPE,
+            FL,
+            PixelFormat.TRANSLUCENT
         )
 
-        fun heading(t: String) {
-            root.addView(TextView(this).apply {
-                text = t
-                textSize = 13f
-                setTextColor(0xFF555555.toInt())
-                setPadding(0, d(14), 0, d(6))
-            })
+        wm.addView(root, lp)
+        menu = root
+    }
+
+    private fun closeMenu() {
+        menu?.let {
+            try {
+                wm.removeView(it)
+            } catch (_: Exception) {}
+        }
+        menu = null
+    }
+
+    private fun onMenu(i: Int) {
+        when (i) {
+            0 -> launchQuick("type")
+            1 -> if (Cfg.get(this, "voice") == "tap") talkOnce()
+                 else toggleVoice()
+            2 -> launchQuick("colour")
+            3 -> ask(
+                "Quiz me: one " +
+                Cfg.get(this, "subject").let {
+                    if (it == "all") "" else "$it "
+                } + "multiple-choice question"
+            )
+            4 -> launchQuick("formula")
+            5 -> ask("Latest NTA and JEE news, then today's top current affairs and sports headlines")
+            6 -> askScreen("Read my screen and help me with what is on it")
+            7 -> startActivity(Intent(this, PhotoPickerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            else -> launchQuick("more")
+        }
+    }
+
+    // ---------- chat bridge ----------
+
+    private inner class Bridge {
+        @JavascriptInterface
+        fun resize(px: Int) = h.post {
+            if (!fullBubble) {
+                bubbleLp?.let { lp ->
+                    lastH = min(
+                        (px * dp).toInt(),
+                        (screen().y * 0.62f).toInt()
+                    )
+                    lp.height = lastH
+                    placeBubble()
+                }
+            }
         }
 
-        fun orbRow(items: List<Triple<String, Int, Int>>) {
-            val row = LinearLayout(this).apply {
-                gravity = Gravity.CENTER
-                setPadding(0, 0, 0, d(7))
-            }
+        @JavascriptInterface
+        fun expand(on: Boolean) {
+            h.post { setFull(on) }
+        }
 
-            items.forEach { (name, c1, c2) ->
-                row.addView(
-                    View(this).apply {
-                        background = orb2(c1, c2)
-                        setOnClickListener {
-                            baseColor = c1
-                            baseColor2 = c2
-                            saveColours()
-                            nameTv.text = "Selected: $name"
-                        }
-                    },
-                    LinearLayout.LayoutParams(d(36), d(36)).apply {
-                        setMargins(d(5), d(3), d(5), d(3))
+        @JavascriptInterface
+        fun next() {
+            h.post { ask("Quiz me again: a new, different question") }
+        }
+
+        @JavascriptInterface
+        fun ask(text: String) {
+            h.post { this@OverlayService.ask(text) }
+        }
+
+        @JavascriptInterface
+        fun enableInput() {
+            h.post { enableBubbleInput() }
+        }
+
+        @JavascriptInterface
+        fun close() {
+            h.post { hideBubble() }
+        }
+
+        @JavascriptInterface
+        fun pdf() { h.post { exportLast("pdf", true) } }
+
+        @JavascriptInterface
+        fun pic() { h.post { exportLast("picture", true) } }
+
+        @JavascriptInterface
+        fun save3dImage(dataUrl: String) {
+            h.post { save3dPicture(dataUrl) }
+        }
+
+        @JavascriptInterface
+        fun share() { h.post { shareLast() } }
+
+        @JavascriptInterface
+        fun openLast() {
+            h.post { lastUri?.let { Export.open(this@OverlayService, it, lastMime) } }
+        }
+
+        // PDF button in bubble.html calls this function.
+        @JavascriptInterface
+        fun openPdf(uri: String) {
+            h.post {
+                try {
+                    val intent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(
+                            android.net.Uri.parse(uri),
+                            "application/pdf"
+                        )
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
-                )
+                    startActivity(intent)
+                } catch (_: Exception) {
+                    toast(
+                        "PDF saved in Downloads, but no PDF viewer was found."
+                    )
+                }
             }
-
-            root.addView(row)
         }
+    }
 
-        heading("Colour presets")
+    @SuppressLint("SetJavaScriptEnabled")
+private fun ensureBubble() {
+    if (bubble != null) return
 
-        solids.chunked(6).forEach { chunk ->
-            orbRow(chunk.map {
-                Triple(it.first, it.second, 0)
-            })
-        }
+    val s = screen()
+    val w = min((340 * dp).toInt(), s.x - (24 * dp).toInt())
 
-        heading("Dual-tone gradients")
+    bubbleW = w
+    lastH = (160 * dp).toInt()
+    webReady = false
 
-        duals.chunked(5).forEach { chunk ->
-            orbRow(chunk)
-        }
+    val wv = WebView(this)
+    web = wv
 
-        heading("Custom HEX colour")
+    bubble = FrameLayout(this).apply {
+        addView(wv, FrameLayout.LayoutParams(-1, -1))
+    }
 
-        val hex1 = EditText(this).apply {
-            hint = "#4F7CFF"
-            isSingleLine = true
-            textSize = 14f
-            setTextColor(0xFF222222.toInt())
-        }
-        root.addView(hex1)
+    bubbleLp = WindowManager.LayoutParams(
+        w,
+        lastH,
+        TYPE,
+        FL or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+        PixelFormat.TRANSLUCENT
+    ).apply {
+        gravity = Gravity.TOP or Gravity.START
+        softInputMode =
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+            WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+    }
 
-        val hex2 = EditText(this).apply {
-            hint = "Second colour (optional)"
-            isSingleLine = true
-            textSize = 14f
-            setTextColor(0xFF222222.toInt())
-        }
-        root.addView(hex2)
+    wv.setBackgroundColor(Color.TRANSPARENT)
+    wv.settings.javaScriptEnabled = true
+    wv.settings.domStorageEnabled = true
+    wv.addJavascriptInterface(Bridge(), "Android")
 
-        fun parseHex(value: String): Int? {
-            return try {
-                val clean = value.trim().removePrefix("#")
-                if (clean.length != 6 && clean.length != 8) {
+    wv.webViewClient = object : WebViewClient() {
+        override fun onPageFinished(view: WebView?, url: String?) {
+            if (view !== web) return
+
+            webReady = true
+
+            try {
+                wv.evaluateJavascript(
+                    "setup('${hex(ball.tint)}',${dark()})",
                     null
-                } else {
-                    val parsed = clean.toLong(16)
-                    if (clean.length == 6) {
-                        (0xFF000000L or parsed).toInt()
-                    } else {
-                        parsed.toInt()
-                    }
+                )
+
+                val commands = pending.toList()
+                pending.clear()
+
+                commands.forEach {
+                    wv.evaluateJavascript(it, null)
                 }
             } catch (_: Exception) {
-                null
+                webReady = false
+            }
+        }
+    }
+
+    wv.loadUrl("file:///android_asset/bubble.html")
+}
+
+    private fun enableBubbleInput() {
+        val lp = bubbleLp ?: return
+        val wv = web ?: return
+
+        try {
+            lp.flags =
+                lp.flags and
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+
+            lp.softInputMode =
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+
+            if (shown) wm.updateViewLayout(bubble, lp)
+
+            wv.isFocusable = true
+            wv.isFocusableInTouchMode = true
+            wv.requestFocus()
+
+            h.postDelayed({
+                try {
+                    wv.requestFocus()
+                    val imm = getSystemService(INPUT_METHOD_SERVICE)
+                        as android.view.inputmethod.InputMethodManager
+                    imm.showSoftInput(
+                        wv,
+                        android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT
+                    )
+                } catch (_: Exception) {}
+            }, 120L)
+        } catch (_: Exception) {}
+    }
+
+    private fun js(code: String) {
+        if (web == null) return
+        if (webReady) web?.evaluateJavascript(code, null)
+        else pending.add(code)
+    }
+
+    private fun showBubbleWindow() {
+        ensureBubble()
+        if (!shown) {
+            wm.addView(bubble, bubbleLp)
+            shown = true
+        }
+        placeBubble()
+    }
+
+    private fun hideBubble() {
+        if (fullBubble) {
+            fullBubble = false
+            bubbleLp?.let {
+                it.width = bubbleW
+                it.height = lastH
             }
         }
 
-        root.addView(Button(this).apply {
-            text = "Apply HEX colours"
-            setOnClickListener {
-                val first = parseHex(hex1.text.toString())
-                val secondText = hex2.text.toString().trim()
-                val second = if (secondText.isEmpty()) 0
-                else parseHex(secondText)
+        bubbleLp?.let { lp ->
+            lp.flags =
+                lp.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
 
-                if (first == null || (secondText.isNotEmpty() && second == null)) {
-                    Toast.makeText(
-                        this@QuickActivity,
-                        "Enter valid HEX: #RRGGBB or #AARRGGBB",
-                        Toast.LENGTH_LONG
-                    ).show()
-                    return@setOnClickListener
+            lp.softInputMode =
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+        }
+
+        try {
+            val imm = getSystemService(INPUT_METHOD_SERVICE)
+                as android.view.inputmethod.InputMethodManager
+            web?.let {
+                imm.hideSoftInputFromWindow(it.windowToken, 0)
+            }
+        } catch (_: Exception) {}
+
+        if (shown) {
+            try {
+                wm.removeView(bubble)
+            } catch (_: Exception) {}
+            shown = false
+        }
+    }
+
+    private fun setFull(on: Boolean) {
+        val lp = bubbleLp ?: return
+        fullBubble = on
+
+        if (on) {
+            val s = screen()
+            lp.width = s.x
+            lp.height = s.y
+            lp.x = 0
+            lp.y = 0
+        } else {
+            lp.width = bubbleW
+            lp.height = lastH
+            placeBubble()
+        }
+
+        if (shown) {
+            try {
+                wm.updateViewLayout(bubble, lp)
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun placeBubble() {
+        if (fullBubble) return
+        val lp = bubbleLp ?: return
+        val s = screen()
+        val cx = ballLp.x + ballLp.width / 2
+        val m = (8 * dp).toInt()
+
+        lp.x = (cx - lp.width / 2)
+            .coerceIn(m, max(m, s.x - lp.width - m))
+
+        val above = ballLp.y + ballLp.height / 2 > s.y / 2
+
+        val y = if (above) {
+            ballLp.y - lp.height + (14 * dp).toInt()
+        } else {
+            ballLp.y + ballLp.height - (14 * dp).toInt()
+        }
+
+        lp.y = y.coerceIn(0, max(0, s.y - lp.height))
+
+        if (shown) {
+            try {
+                wm.updateViewLayout(bubble, lp)
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun render(q: String, o0: JSONObject) {
+        val o = nickFix(o0)
+        if (!o.has("thinking")) {
+            lastQ = q.removePrefix("Previous: ")
+            lastO = o
+            if (!o.has("image")) lastUri = null
+        }
+        ensureBubble()
+        js("show(" + JSONObject.quote(q) + "," + o.toString() + ")")
+        showBubbleWindow()
+    }
+
+    // ---------- PDF generation ----------
+
+    private fun isPdfRequest(text: String): Boolean {
+        val t = text.lowercase()
+
+        val asksForPdf =
+            Regex("\\b(pdf|pdf file|as a pdf)\\b").containsMatchIn(t)
+
+        val asksToCreate =
+            Regex("\\b(create|make|generate|prepare|save|export)\\b")
+                .containsMatchIn(t)
+
+        return asksForPdf && asksToCreate
+    }
+
+    private fun extractPdfTopic(text: String): String {
+        var t = text.trim()
+
+        t = t.replace(
+            Regex("(?i)^\\s*nemo[,:]?\\s*"),
+            ""
+        )
+
+        t = t.replace(
+            Regex(
+                "(?i)\\b(please|create|make|generate|prepare|save|export)\\b"
+            ),
+            " "
+        )
+
+        t = t.replace(
+            Regex("(?i)\\b(a|an|the|detailed|comprehensive)\\b"),
+            " "
+        )
+
+        t = t.replace(
+            Regex("(?i)\\b(pdf|file|notes|study notes)\\b"),
+            " "
+        )
+
+        t = t.replace(
+            Regex("(?i)\\b(about|on|for me|for)\\b"),
+            " "
+        )
+
+        t = t.replace(Regex("\\s+"), " ").trim()
+
+        return t.ifBlank { "Class 11 Physics Study Notes" }
+    }
+
+    private fun createPdfFromChat(request: String) {
+        if (busy) {
+            render(
+                request,
+                JSONObject().put(
+                    "say",
+                    "Please wait for the current answer to finish."
+                )
+            )
+            return
+        }
+
+        busy = true
+        setState(2)
+        render(request, JSONObject().put("thinking", true))
+
+        Thread {
+            var pdfUri: String? = null
+            var errorMessage: String? = null
+
+            try {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                    error("Automatic PDF saving requires Android 10 or later.")
                 }
 
-                baseColor = first
-                baseColor2 = second ?: 0
-                saveColours()
-                nameTv.text = "Custom HEX colours applied"
-            }
-        })
+                val topic = extractPdfTopic(request)
+                val pref = Cfg.p(this@OverlayService)
+                val oldLength = Cfg.get(this@OverlayService, "len")
 
-        heading("Fine-tune colour")
-
-        val hsv = FloatArray(3)
-        Color.colorToHSV(baseColor, hsv)
-        var hue = hsv[0].toInt()
-
-        slider(root, "Hue", 360, hue) {
-            hue = it
-            val current = FloatArray(3)
-            Color.colorToHSV(baseColor, current)
-            current[0] = hue.toFloat()
-            baseColor = Color.HSVToColor(Color.alpha(baseColor), current)
-            saveColours()
-            nameTv.text = "Custom hue"
-        }
-
-        slider(root, "Brightness: $brightness%", 100, brightness) {
-            brightness = it.coerceIn(35, 100)
-            saveColours()
-            nameTv.text = "Brightness: $brightness%"
-        }
-
-        heading("Glow")
-
-        slider(
-            root,
-            "Glow strength",
-            100,
-            (Cfg.glow(this) * 100).toInt().coerceIn(0, 100)
-        ) {
-            p.edit().putInt("glow", it).apply()
-            refreshPreview()
-        }
-
-        heading("Surface pattern")
-
-        val patRow = LinearLayout(this).apply {
-            gravity = Gravity.CENTER
-        }
-
-        val patterns = listOf(
-            "Hex" to "hex",
-            "Dots" to "dots",
-            "Plain" to "plain"
-        )
-
-        fun drawPatterns() {
-            patRow.removeAllViews()
-            val current = Cfg.get(this, "pattern").substringBefore(":")
-
-            patterns.forEach { (label, value) ->
-                val selected = current == value
-
-                patRow.addView(
-                    TextView(this).apply {
-                        text = label
-                        textSize = 13f
-                        setPadding(d(13), d(8), d(13), d(8))
-                        setTextColor(
-                            if (selected) Color.WHITE
-                            else 0xFF222222.toInt()
+                val notes = try {
+                    pref.edit()
+                        .putString(
+                            "len",
+                            "detailed, step by step, comprehensive study notes"
                         )
-                        background = GradientDrawable().apply {
-                            cornerRadius = d(20).toFloat()
-                            setColor(
-                                if (selected) Cfg.color(this@QuickActivity)
-                                else 0xFFEAEAF0.toInt()
+                        .commit()
+
+                    val prompt = """
+                        Prepare detailed study notes about: $topic.
+
+                        Audience: CBSE Class 11/12 and JEE Main/Advanced students.
+                        Write the actual notes in the JSON "say" field.
+
+                        Include:
+                        1. Introduction and definitions.
+                        2. Detailed theory and explanations.
+                        3. Important laws and concepts.
+                        4. Important formulas and what each symbol means.
+                        5. Step-by-step worked examples.
+                        6. CBSE examination points.
+                        7. JEE Main and Advanced tips where relevant.
+                        8. Common mistakes.
+                        9. Practice questions with answers and explanations.
+
+                        Format: start heading lines with '# ', bullet points with '• ',
+                        and put **bold** around key terms and formulas.
+                        Keep the material accurate and organised with clear headings.
+                        Use plain text and Unicode symbols rather than LaTeX.
+                        Do not claim a topic is in the official syllabus unless certain.
+                        Return the normal Nemo JSON response format.
+                    """.trimIndent()
+
+                    Brain.ask(this@OverlayService, prompt, record = false)
+                } finally {
+                    pref.edit().putString("len", oldLength).commit()
+                }
+
+                val body = buildString {
+                    append(notes.optString("say", ""))
+
+                    val table = notes.optJSONObject("table")
+                    if (table != null) {
+                        append("\n\nIMPORTANT TABLE\n")
+
+                        val headers = table.optJSONArray("headers")
+                        val rows = table.optJSONArray("rows")
+
+                        if (headers != null) {
+                            append(
+                                (0 until headers.length()).joinToString(" | ") {
+                                    headers.optString(it)
+                                }
                             )
+                            append('\n')
                         }
-                        setOnClickListener {
-                            val oldEffect = Cfg.get(
-                                this@QuickActivity,
-                                "pattern"
-                            ).substringAfter(":", "none")
 
-                            p.edit()
-                                .putString("pattern", "$value:$oldEffect")
-                                .apply()
-
-                            refreshPreview()
-                            drawPatterns()
+                        if (rows != null) {
+                            for (i in 0 until rows.length()) {
+                                val row = rows.optJSONArray(i) ?: continue
+                                append(
+                                    (0 until row.length()).joinToString(" | ") {
+                                        row.optString(it)
+                                    }
+                                )
+                                append('\n')
+                            }
                         }
-                    },
-                    LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        rightMargin = d(5)
                     }
+                }.trim()
+
+                if (body.isBlank()) {
+                    error("Nemo did not return any study notes.")
+                }
+
+                // Neat formatted PDF (headings, bullets, tables, diagrams); the plain NemoPdf is the fallback.
+                val nice = try {
+                    val data = JSONObject().put("doc", notes.optString("say", ""))
+                    notes.optJSONObject("table")?.let { data.put("table", it) }
+                    if (notes.optString("svg").isNotBlank()) data.put("svg", notes.optString("svg"))
+                    Export.pdf(this@OverlayService, topic, data)
+                } catch (_: Exception) { null }
+
+                pdfUri = nice?.first?.toString() ?: NemoPdf.create(
+                    this@OverlayService,
+                    topic,
+                    body
                 )
+
+                if (pdfUri.isNullOrBlank()) {
+                    error("The PDF was not saved.")
+                }
+            } catch (e: Exception) {
+                errorMessage = e.message ?: "Unknown error"
             }
-        }
 
-        root.addView(patRow)
-        drawPatterns()
+            h.post {
+                busy = false
+                setState(0)
 
-        heading("Animated colour effects")
-
-        val effectRow = LinearLayout(this).apply {
-            gravity = Gravity.CENTER
-        }
-
-        val effects = listOf(
-            "None" to "none",
-            "Rainbow" to "rainbow",
-            "Pulse" to "pulse",
-            "Aurora" to "aurora"
-        )
-
-        fun drawEffects() {
-            effectRow.removeAllViews()
-
-            val current = Cfg.get(
-                this,
-                "pattern"
-            ).substringAfter(":", "none")
-
-            effects.forEach { (label, value) ->
-                val selected = current == value
-
-                effectRow.addView(
-                    TextView(this).apply {
-                        text = label
-                        textSize = 12f
-                        setPadding(d(10), d(8), d(10), d(8))
-                        setTextColor(
-                            if (selected) Color.WHITE
-                            else 0xFF222222.toInt()
+                if (pdfUri != null) {
+                    val result = JSONObject()
+                        .put(
+                            "say",
+                            "Your study notes PDF has been saved in Downloads."
                         )
-                        background = GradientDrawable().apply {
-                            cornerRadius = d(20).toFloat()
-                            setColor(
-                                if (selected) Cfg.color(this@QuickActivity)
-                                else 0xFFEAEAF0.toInt()
-                            )
-                        }
-                        setOnClickListener {
-                            val base = Cfg.get(
-                                this@QuickActivity,
-                                "pattern"
-                            ).substringBefore(":")
+                        .put("pdfUri", pdfUri)
 
-                            p.edit()
-                                .putString("pattern", "$base:$value")
-                                .apply()
-
-                            refreshPreview()
-                            drawEffects()
-                        }
-                    },
-                    LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        rightMargin = d(4)
-                    }
-                )
+                    render(request, result)
+                    speak("Your study notes PDF has been saved in Downloads.")
+                } else {
+                    val result = JSONObject().put(
+                        "say",
+                        "I couldn't create the PDF. " +
+                            (errorMessage ?: "Please try again.")
+                    )
+                    render(request, result)
+                    speak(result.optString("say"))
+                }
             }
-        }
-
-        root.addView(effectRow)
-        drawEffects()
-
-        root.addView(Button(this).apply {
-            text = "Reset colour studio"
-            setOnClickListener {
-                baseColor = 0xFF4F7CFF.toInt()
-                baseColor2 = 0
-                brightness = 100
-
-                p.edit()
-                    .putInt("baseColor", baseColor)
-                    .putInt("baseColor2", 0)
-                    .putInt("color", baseColor)
-                    .putInt("color2", 0)
-                    .putInt("brightness", 100)
-                    .putInt("glow", 70)
-                    .putString("pattern", "hex:none")
-                    .apply()
-
-                refreshPreview()
-                drawPatterns()
-                drawEffects()
-                nameTv.text = "Default colour restored"
-            }
-        })
+        }.start()
     }
 
-    private fun settingsUi(root: LinearLayout) {
-        root.removeAllViews()
+    // ---------- chat requests ----------
 
-        Cfg.rows.forEach { (title, key, opts) ->
-            root.addView(TextView(this).apply {
-                text = title
-                textSize = 12f
-                setTextColor(0xFF666666.toInt())
-                setPadding(0, d(10), 0, d(4))
-            })
+    private fun ask(text: String) {
+        if (text.isBlank()) return
 
-            val hs = HorizontalScrollView(this)
-            val row = LinearLayout(this)
-            hs.addView(row)
-            root.addView(hs)
+        val trimmed = text.trim()
 
-            opts.forEach { (name, value) ->
-                val on = Cfg.get(this, key) == value
+        // Device navigation and interaction commands are handled locally, without an AI round trip.
+        DeviceControl.handle(this, trimmed)?.let { message ->
+            render(text, JSONObject().put("say", message))
+            speak(message)
+            return
+        }
 
-                row.addView(
-                    TextView(this).apply {
-                        text = name
-                        textSize = 14f
-                        setPadding(d(14), d(7), d(14), d(7))
-                        setTextColor(
-                            if (on) Color.WHITE
-                            else 0xFF222222.toInt()
+        // Open installed apps directly for typed and recognized voice commands.
+        // Normal chat continues through the existing handlers below.
+        AppLauncher.handleCommand(this, trimmed)?.let { message ->
+            render(text, JSONObject().put("say", message))
+            speak(message)
+            return
+        }
+
+        // PDF requests are handled inside the existing floating chat.
+        if (isPdfRequest(trimmed)) {
+            createPdfFromChat(trimmed)
+            return
+        }
+
+        // Topic tasks are saved locally and reminded even if the AI service is offline.
+        TaskManager.handle(this, text)?.let { (show, say) ->
+            render(text, JSONObject().put("say", show).put("err", true))
+            speak(say)
+            return
+        }
+
+        // One-time class reminders created directly in Nemo chat.
+        ChatClassReminders.handle(this, trimmed)?.let { message ->
+            render(text, JSONObject().put("say", message).put("err", true))
+            speak(message)
+            return
+        }
+
+        // Morning brief / class / Tiruppavai / festival reminders by voice.
+        Reminders.command(this, text)?.let { (show, say) ->
+            render(text, JSONObject().put("say", show).put("err", true))
+            speak(say)
+            return
+        }
+
+        // Settings by voice (study/chill mode, call me, emojis, ...) and long-term memory.
+        Cmd.handle(this, text)?.let { (show, say) ->
+            render(text, JSONObject().put("say", show).put("err", true))
+            speak(say)
+            return
+        }
+
+        Mem.handle(this, text)?.let {
+            render(text, JSONObject().put("say", it).put("err", true))
+            speak(it)
+            return
+        }
+
+        if (ClassSchedule.wantsLogin(text)) {
+            render(text, JSONObject().put("say", "# 🔑 Vedantu login\n• Log in on the page that opens, then tap **Done**\n• After that just ask me about your classes 😎").put("err", true))
+            speak("Log in to Vedantu, then tap done.")
+            ClassSchedule.openLogin(this)
+            return
+        }
+        if (ClassSchedule.wants(text)) {
+            if (busy) return
+            askClasses(text)
+            return
+        }
+
+        if (Notices.wants(text)) {
+            if (busy) return
+            askNotices(text)
+            return
+        }
+
+        if (handleTimerCommand(text)) return
+
+        ClockTalk.answer(text)?.let {
+            render(text, JSONObject().put("say", it))
+            speak(it)
+            return
+        }
+
+        if (handleClock(text)) return
+        if (busy) return
+
+        if (Brain.wantsScreen(text)) {
+            askScreen(text)
+            return
+        }
+
+        runAsk(text, null, null)
+    }
+
+    /** "When is my next class?" : reads the Vedantu schedule page, then answers from it. */
+    private fun askClasses(text: String) {
+        busy = true
+        setState(2)
+        render(text, JSONObject().put("thinking", true))
+
+        ClassSchedule.load(this, text) { res ->
+            if (res == null || res.needsLogin) {
+                busy = false
+                setState(0)
+                val m = if (res == null)
+                    "# 😕 Could not load Vedantu\n• Check your internet and try again, vats"
+                else
+                    "# 🔑 Please log in to Vedantu\n• I am opening the page, log in once and tap **Done**\n• Then ask me again 🙌"
+                render(text, JSONObject().put("say", m).put("err", true))
+                speak(if (res == null) "I could not load Vedantu." else "Please log in to Vedantu first.")
+                if (res != null) ClassSchedule.openLogin(this)
+                return@load
+            }
+            Brain.classData = res.text
+            Thread {
+                val o = Brain.ask(this@OverlayService, text)
+                Brain.classData = ""
+                if (!o.optBoolean("err", false)) {
+                    try { History.save(this@OverlayService, text, o) } catch (_: Exception) {}
+                }
+                h.post {
+                    busy = false
+                    setState(0)
+                    render(text, o)
+                    speak(o.optString("say").substringBefore(Brain.SRC))
+                }
+            }.start()
+        }
+    }
+
+    /** "Latest CBSE notice", "NTA news": loads live headlines and official notices first, then answers from them. */
+    private fun askNotices(text: String) {
+        busy = true
+        setState(2)
+        render(text, JSONObject().put("thinking", true))
+        Thread {
+            val data = try { Notices.fetch(text) } catch (e: Exception) { "" }
+            Brain.noticeData = data
+            val o = Brain.ask(this@OverlayService, text)
+            Brain.noticeData = ""
+            if (!o.optBoolean("err", false)) {
+                try { History.save(this@OverlayService, text, o) } catch (_: Exception) {}
+            }
+            h.post {
+                busy = false
+                setState(0)
+                render(text, o)
+                speak(o.optString("say").substringBefore(Brain.SRC))
+            }
+        }.start()
+    }
+
+    /** Opens a notification's full message (morning brief, Tiruppavai) in the Nemo bubble. */
+    private fun showNotif(kind: String) {
+        val raw = Cfg.p(this).getString("notif_$kind", null) ?: return
+        val o = try { JSONObject(raw) } catch (e: Exception) { return }
+        val ans = o.optJSONObject("answer") ?: return
+        render(o.optString("title", "Nemo"), ans)
+    }
+
+    private fun askPhoto(uri: Uri) {
+        if (busy) { toast("Please wait for the current answer to finish."); return }
+        try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) { toast("I couldn't read that photo. Try another image."); return }
+            var sample = 1
+            while (bounds.outWidth / sample > 1800 || bounds.outHeight / sample > 1800) sample *= 2
+            val options = BitmapFactory.Options().apply { inSampleSize = sample }
+            val bitmap = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+            if (bitmap == null) { toast("I couldn't read that photo. Try another image."); return }
+            runAsk("Please analyse this uploaded photo. Read any question or text, explain the diagram if present, and help me solve it step by step.", bitmap, null)
+        } catch (_: Exception) { toast("I couldn't open that photo. Please select it again.") }
+    }
+
+    private fun runAsk(text: String, img: Bitmap?, scr: String?) {
+        busy = true
+        setState(2)
+        render(text, JSONObject().put("thinking", true))
+
+        Thread {
+            val o = Brain.ask(this@OverlayService, text, img, scr)
+
+            if (!o.optBoolean("err", false)) {
+                try {
+                    History.save(this@OverlayService, text, o)
+                } catch (_: Exception) {}
+            }
+
+            h.post {
+                busy = false
+                setState(0)
+                render(text, o)
+                speak(o.optString("say").substringBefore(Brain.SRC))
+                afterAnswer(o)
+            }
+        }.start()
+    }
+
+    /** Reads the screen (text + screenshot) through the accessibility service, then asks. Only when you ask. */
+    private fun askScreen(text: String) {
+        if (busy) return
+
+        val a = NemoAccess.inst
+
+        if (a == null) {
+            val m = "# 👁️ Screen reading is off\n• Vats, please switch on **Nemo** in Accessibility settings 🙏\n• I am opening it for you now"
+            render(text, JSONObject().put("say", m).put("err", true))
+            speak("Vats, please switch on Nemo in Accessibility settings.")
+            try {
+                startActivity(
+                    Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            } catch (_: Exception) {}
+            return
+        }
+
+        busy = true
+        setState(2)
+        closeMenu()
+        hideBubble()
+        ball.visibility = View.INVISIBLE   // so the ball is not in the screenshot
+
+        h.postDelayed({
+            val scr = a.screenText()
+            a.shot { bmp ->
+                h.post {
+                    ball.visibility = View.VISIBLE
+                    busy = false
+                    setState(0)
+
+                    if (bmp == null && scr.isBlank()) {
+                        render(
+                            text,
+                            JSONObject()
+                                .put("say", "# 😕 I could not see the screen\n• Vats, try once more, or check that Nemo is switched on in Accessibility")
+                                .put("err", true)
                         )
-                        background = GradientDrawable().apply {
-                            cornerRadius = d(20).toFloat()
-                            setColor(
-                                if (on) Cfg.color(this@QuickActivity)
-                                else 0xFFEAEAF0.toInt()
-                            )
+                    } else {
+                        runAsk(text, bmp, scr)
+                    }
+                }
+            }
+        }, 500)
+    }
+
+    /** After an answer: make the PDF / picture you chose, or save a painted picture to the gallery. */
+    private fun afterAnswer(o: JSONObject) {
+        if (o.optBoolean("err", false) || o.has("thinking") || o.optBoolean("chat", false)) return
+
+        if (o.has("image")) {
+            val path = o.optString("imgPath")
+            val mime = o.optString("imgMime", "image/png")
+            Thread {
+                val r = Export.keepImage(this, path, mime)
+                h.post {
+                    if (r != null) { lastUri = r.first; lastMime = r.second }
+                    else toast("Could not save the picture (needs Android 10+)")
+                }
+            }.start()
+            return
+        }
+
+        if (o.has("quiz")) return
+
+        val fmt = Cfg.get(this, "format")
+        if (fmt == "chat") return
+        if (o.optString("say").length < 80 && !o.has("table") && !o.has("svg")) return
+
+        exportLast(if (fmt == "picture") "picture" else "pdf", true)
+    }
+
+    private fun save3dPicture(dataUrl: String) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            toast("Saving 3D pictures requires Android 10 or newer")
+            return
+        }
+        try {
+            val encoded = dataUrl.substringAfter("base64,", "")
+            if (encoded.isBlank()) {
+                toast("Could not read the 3D picture")
+                return
+            }
+            val bytes = Base64.decode(encoded, Base64.DEFAULT)
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, "Nemo_3D_${System.currentTimeMillis()}.png")
+                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Nemo")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+            val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+            if (uri == null) {
+                toast("Could not save the 3D picture")
+                return
+            }
+            val written = contentResolver.openOutputStream(uri)?.use { it.write(bytes); true } ?: false
+            if (!written) {
+                contentResolver.delete(uri, null, null)
+                toast("Could not save the 3D picture")
+                return
+            }
+            val done = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
+            contentResolver.update(uri, done, null, null)
+            lastUri = uri
+            lastMime = "image/png"
+            toast("3D model and annotations saved in Pictures/Nemo 🖼️")
+        } catch (_: Exception) {
+            toast("Could not save the 3D picture")
+        }
+    }
+
+    private fun exportLast(kind: String, open: Boolean) {
+        val o = lastO ?: return
+        val q = lastQ
+        toast(if (kind == "pdf") "Making your PDF... 📄" else "Making your picture... 🖼️")
+
+        Thread {
+            val r = try {
+                if (kind == "pdf") Export.pdf(this, q, o) else Export.png(this, q, o)
+            } catch (_: Exception) { null }
+
+            h.post {
+                if (r == null) {
+                    toast("Could not save the file, vats (needs Android 10+)")
+                    return@post
+                }
+                lastUri = r.first
+                lastMime = r.second
+                toast(if (kind == "pdf") "Saved in Downloads/Nemo 📄" else "Saved in Pictures/Nemo 🖼️")
+                if (open) Export.open(this, r.first, r.second)
+            }
+        }.start()
+    }
+
+    private fun shareLast() {
+        val u = lastUri
+        if (u == null) { toast("Make the PDF or picture first, vats"); return }
+        Export.share(this, u, lastMime)
+    }
+
+    // ---------- voice out ----------
+
+    private fun vlang() =
+        Cfg.get(this, "lang").let {
+            if (it == "tanglish") "en-IN" else it
+        }
+
+    /** Prefer a masculine voice when the installed Android TTS engine exposes one.
+     *  The lower pitch is a fallback; Android cannot guarantee a true male timbre.
+     */
+    private fun applyTtsVoice() {
+        val engine = tts ?: return
+        if (!ttsReady) return
+
+        val locale = Locale.forLanguageTag(vlang())
+        try {
+            engine.language = locale
+
+            val voices = engine.voices.orEmpty()
+            val matching = voices.filter {
+                it.locale.language.equals(locale.language, ignoreCase = true)
+            }
+            val regional = matching.filter {
+                it.locale.country.equals(locale.country, ignoreCase = true)
+            }
+            val pool = if (regional.isNotEmpty()) regional else matching
+
+            val savedName = Cfg.get(this, "ttsVoice")
+            val saved = pool.firstOrNull { it.name == savedName }
+            val masculine = pool.firstOrNull {
+                val name = it.name.lowercase(Locale.ROOT)
+                name.contains("male") || name.contains("masculine")
+            }
+            val chosen = masculine ?: saved
+            if (chosen != null) engine.voice = chosen
+
+            engine.setPitch(0.78f)
+            engine.setSpeechRate(0.95f)
+        } catch (_: Exception) {
+            try {
+                engine.language = locale
+                engine.setPitch(0.78f)
+                engine.setSpeechRate(0.95f)
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun initTts() {
+        tts = TextToSpeech(this) { st ->
+            if (st == TextToSpeech.SUCCESS) {
+                ttsReady = true
+                applyTtsVoice()
+
+                tts?.setOnUtteranceProgressListener(
+                    object : UtteranceProgressListener() {
+                        override fun onStart(id: String?) {
+                            h.post {
+                                paused = true
+                                rec?.cancel()
+                                setState(3)
+                            }
                         }
-                        setOnClickListener {
-                            Cfg.p(this@QuickActivity)
-                                .edit()
-                                .putString(key, value)
-                                .apply()
-                            settingsUi(root)
+
+                        override fun onDone(id: String?) {
+                            h.post {
+                                paused = false
+                                setState(if (awake) 1 else 0)
+                                again(300L)
+                            }
                         }
-                    },
-                    LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        rightMargin = d(8)
+
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(id: String?) {
+                            h.post {
+                                paused = false
+                                setState(0)
+                                again(300L)
+                            }
+                        }
                     }
                 )
             }
         }
+    }
 
-        // Voice Studio removed; existing voice behaviour is unchanged.
+    private fun speak(t: String) {
+        if (!ttsReady || t.isBlank() || Cfg.get(this, "sound") != "on") return
 
-        val notes = Mem.notes(this)
+        applyTtsVoice()
+        tts?.speak(
+            nk(t).replace(Regex("[*#_`•]"), "").replace(Export.EMOJI, "").take(700),
+            TextToSpeech.QUEUE_FLUSH,
+            null,
+            "nemo"
+        )
+    }
 
-        root.addView(TextView(this).apply {
-            text = if (notes.isEmpty()) {
-                "🧠 Saved notes: none yet (say \"Nemo, remember ...\")"
+    // ---------- date and time ----------
+
+    private val CLOCK = listOf(
+        Regex("^(hey |hi |ok )?(nemo[, ]*)?(what('?s| is)?\\s+)?(the\\s+)?(current\\s+)?(date|time|day)(\\s+and\\s+(date|time|day))?(\\s+(is it|is it now|now|today|right now))?\\s*\\??$"),
+        Regex("^(what\\s+)?(time|day|date)\\s+(is\\s+it|is\\s+today)(\\s+now)?\\s*\\??$"),
+        Regex("^(what('?s| is)\\s+)?today('?s)?(\\s+(date|day))?\\s*\\??$")
+    )
+
+    private fun handleClock(text: String): Boolean {
+        val t = text.lowercase().trim().replace(Regex("[.!]+$"), "")
+        if (CLOCK.none { it.matches(t) }) return false
+
+        val now = java.time.ZonedDateTime.now()
+        val say = "It is " +
+            now.format(
+                java.time.format.DateTimeFormatter.ofPattern(
+                    "h:mm a", Locale.ENGLISH
+                )
+            ) +
+            " on " +
+            now.format(
+                java.time.format.DateTimeFormatter.ofPattern(
+                    "EEEE, d MMMM yyyy", Locale.ENGLISH
+                )
+            ) + ", vats."
+
+        render(text, JSONObject().put("say", say))
+        speak(say)
+        return true
+    }
+
+    // ---------- timers ----------
+
+    private fun handleTimerCommand(text: String): Boolean {
+        if (TimerParse.isStop(text)) {
+            timer?.stop()
+            timer = null
+            toast("Timer stopped")
+            return true
+        }
+
+        val ms = TimerParse.parse(text) ?: return false
+
+        timer?.stop()
+        hideBubble()
+
+        val t = TimerOverlay(this, wm, Cfg.color(this)) {
+            speak("Time is up, vats!")
+        }
+
+        timer = t
+
+        t.start(
+            ms,
+            "Timer · " + TimerParse.pretty(ms) +
+                " · ends " +
+                java.text.SimpleDateFormat(
+                    "h:mm a", Locale.ENGLISH
+                ).format(java.util.Date(System.currentTimeMillis() + ms))
+        )
+
+        speak("Timer set for " + TimerParse.pretty(ms) + ", vats")
+        return true
+    }
+
+    // ---------- beep control and tap-to-talk ----------
+
+    private fun muteBeep(on: Boolean) {
+        if (on == beepMuted) return
+
+        try {
+            for (
+                st in intArrayOf(
+                    AudioManager.STREAM_NOTIFICATION,
+                    AudioManager.STREAM_SYSTEM
+                )
+            ) {
+                am.adjustStreamVolume(
+                    st,
+                    if (on) AudioManager.ADJUST_MUTE
+                    else AudioManager.ADJUST_UNMUTE,
+                    0
+                )
+            }
+            beepMuted = on
+        } catch (_: Exception) {}
+    }
+
+    private fun talkOnce() {
+        if (busy) return
+
+        if (
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            toast("Allow the microphone in the Nemo app")
+            return
+        }
+
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            toast("Speech recognition is not available on this phone")
+            return
+        }
+
+        tts?.stop()
+        rec?.destroy()
+        setState(1)
+
+        rec = SpeechRecognizer.createSpeechRecognizer(this).apply {
+            setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(p: Bundle?) {}
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(v: Float) {}
+                override fun onBufferReceived(b: ByteArray?) {}
+                override fun onEndOfSpeech() {}
+                override fun onPartialResults(b: Bundle?) {}
+                override fun onEvent(t: Int, b: Bundle?) {}
+
+                override fun onError(e: Int) {
+                    setState(0)
+                    toast("I did not hear anything, vats")
+                }
+
+                override fun onResults(b: Bundle?) {
+                    val t = b?.getStringArrayList(
+                        SpeechRecognizer.RESULTS_RECOGNITION
+                    )?.firstOrNull()?.trim().orEmpty()
+
+                    setState(0)
+                    if (t.isNotEmpty()) ask(t)
+                }
+            })
+        }
+
+        val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+            )
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, vlang())
+
+        try {
+            rec?.startListening(i)
+        } catch (_: Exception) {
+            setState(0)
+        }
+    }
+
+    // ---------- wake word ----------
+
+    private val WAKE = Regex(
+        "(?<!\\p{L})(nemo|nimo|neemo|nemou|memo|namo|நீமோ|நெமோ|நிமோ|नीमो|निमो|नेमो)(?!\\p{L})[,.!?]?\\s*",
+        RegexOption.IGNORE_CASE
+    )
+
+    private fun toggleVoice() {
+        if (listening) {
+            listening = false
+            rec?.destroy()
+            rec = null
+            muteBeep(false)
+            toast("Nemo voice off")
+            return
+        }
+
+        if (
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            toast("Allow the microphone in the Nemo app")
+            return
+        }
+
+        listening = true
+        startRec()
+        toast("Say \"Nemo...\"")
+    }
+
+    private fun startRec() {
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            toast("Speech recognition is not available on this phone")
+            listening = false
+            return
+        }
+
+        muteBeep(true)
+        rec?.destroy()
+
+        rec = SpeechRecognizer.createSpeechRecognizer(this).apply {
+            setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(p: Bundle?) {}
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(v: Float) {}
+                override fun onBufferReceived(b: ByteArray?) {}
+                override fun onEndOfSpeech() {}
+                override fun onPartialResults(b: Bundle?) {}
+                override fun onEvent(t: Int, b: Bundle?) {}
+
+                override fun onError(e: Int) {
+                    if (
+                        e == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS
+                    ) {
+                        listening = false
+                        return
+                    }
+
+                    again(
+                        if (e == SpeechRecognizer.ERROR_RECOGNIZER_BUSY)
+                            1000L else 250L
+                    )
+                }
+
+                override fun onResults(b: Bundle?) {
+                    val t = b?.getStringArrayList(
+                        SpeechRecognizer.RESULTS_RECOGNITION
+                    )?.firstOrNull()?.trim().orEmpty()
+
+                    if (t.isNotEmpty()) heard(t)
+                    again(200L)
+                }
+            })
+        }
+
+        listenOnce()
+    }
+
+    private fun listenOnce() {
+        val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+            )
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, vlang())
+
+        try {
+            rec?.startListening(i)
+        } catch (_: Exception) {}
+    }
+
+    private fun again(ms: Long) {
+        h.postDelayed({
+            if (listening && !paused) listenOnce()
+        }, ms)
+    }
+
+    /** Wake-word reply: playful in chill mode, short and focused in study mode. */
+    private fun greet(): String {
+        val l = if (Cfg.get(this, "mode") == "study")
+            listOf("Ready vats! Let's focus.", "Yes vats, go ahead.", "I'm with you vats, ask away!")
+        else
+            listOf("Heyyy vats! What's up?", "Yo! Nemo here, tell me boss!", "Haan vats, I'm all ears!", "Ayyy, you called? Say it vats!", "Reporting for fun duty, vats!")
+        return l.random()
+    }
+
+    private fun heard(t: String) {
+        if (busy) return
+
+        val m = WAKE.find(t)
+
+        if (m != null) {
+            val rest = t.substring(
+                min(t.length, m.range.last + 1)
+            ).trim()
+
+            tts?.stop()
+
+            if (rest.length > 2) {
+                awake = false
+                ask(rest)
             } else {
-                "🧠 Nemo remembers:\n" +
-                    notes.joinToString("\n") { "• $it" }
-            }
-            textSize = 12f
-            setTextColor(0xFF444444.toInt())
-            setPadding(0, d(12), 0, d(6))
-        })
+                awake = true
+                setState(1)
 
-        root.addView(Button(this).apply {
-            text = "Clear chat history"
-            setOnClickListener {
-                Brain.clear(this@QuickActivity)
-                Toast.makeText(
-                    this@QuickActivity,
-                    "Chat history cleared",
-                    Toast.LENGTH_SHORT
-                ).show()
-            }
-        })
+                speak(greet())
 
-        root.addView(Button(this).apply {
-            text = "Forget my saved notes"
-            setOnClickListener {
-                Mem.clear(this@QuickActivity)
-                settingsUi(root)
+                h.postDelayed({
+                    awake = false
+                    if (!busy) setState(0)
+                }, 9000)
             }
-        })
+        } else if (awake && t.length > 2) {
+            awake = false
+            ask(t)
+        }
     }
 }
+
+
