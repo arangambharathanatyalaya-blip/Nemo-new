@@ -56,10 +56,7 @@ class QuickActivity : Activity() {
         val m = resources.displayMetrics
         val w = minOf(d(300), (m.widthPixels * 0.9f).toInt())
 
-        window.setLayout(
-            w,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        )
+        window.setLayout(w, ViewGroup.LayoutParams.WRAP_CONTENT)
         window.setDimAmount(0f)
 
         val bx = intent.getIntExtra("bx", -1)
@@ -336,8 +333,10 @@ class QuickActivity : Activity() {
             }
         )
 
-        fun savePattern(base: String = currentBasePattern(),
-                        effect: String = currentEffect()) {
+        fun savePattern(
+            base: String = currentBasePattern(),
+            effect: String = currentEffect()
+        ) {
             val value = if (effect == "none") {
                 base
             } else {
@@ -401,7 +400,7 @@ class QuickActivity : Activity() {
         val hexInput = EditText(this).apply {
             hint = "#4F7CFF"
             textSize = 14f
-            singleLine = true
+            isSingleLine = true
             inputType = InputType.TYPE_CLASS_TEXT
             setTextColor(0xFF222222.toInt())
             setPadding(d(12), d(10), d(12), d(10))
@@ -441,7 +440,8 @@ class QuickActivity : Activity() {
                             Toast.LENGTH_SHORT
                         ).show()
                     } catch (_: IllegalArgumentException) {
-                        hexInput.error = "Enter a valid HEX colour, e.g. #4F7CFF"
+                        hexInput.error =
+                            "Enter a valid HEX colour, e.g. #4F7CFF"
                     }
                 }
             }
@@ -453,7 +453,8 @@ class QuickActivity : Activity() {
         Color.colorToHSV(Cfg.color(this), hsv)
 
         var hue = hsv[0].toInt()
-        var brightness = (hsv[2] * 100).toInt().coerceIn(10, 100)
+        var brightness =
+            (hsv[2] * 100).toInt().coerceIn(10, 100)
 
         fun applyMixer() {
             val colour = Color.HSVToColor(
@@ -614,7 +615,8 @@ class QuickActivity : Activity() {
 
         root.addView(
             TextView(this).apply {
-                text = "Your selections are saved automatically and should update the floating orb while Nemo is running."
+                text =
+                    "Your selections are saved automatically and should update the floating orb while Nemo is running."
                 textSize = 11f
                 setTextColor(0xFF777777.toInt())
                 setPadding(0, d(14), 0, d(8))
