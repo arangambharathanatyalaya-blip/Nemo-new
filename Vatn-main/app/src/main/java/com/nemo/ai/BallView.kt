@@ -8,52 +8,58 @@ import android.view.View
 import kotlin.math.*
 
 /**
- * Nemo 4.0 animated orb.
+ * Nemo animated floating orb.
  *
- * Pattern format:
- *   hex
- *   dots
- *   plain
- *   hex|rainbow
- *   dots|aurora
- *   plain|pulse
+ * Supported patterns:
+ * hex, dots, plain
  *
- * Existing OverlayService can continue assigning:
- * tint, tint2, glow and pattern.
+ * Supported effects:
+ * none, rainbow, pulse, aurora
+ *
+ * Pattern and effect are stored together:
+ * "hex:rainbow"
  */
+
 class BallView(ctx: Context) : View(ctx) {
 
     var tint: Int = 0xFF4F7CFF.toInt()
     var tint2: Int = 0
     var glow: Float = 0.7f
-    var pattern: String = "hex"
+
+    // Example: hex:rainbow
+    var pattern: String = "hex:none"
+
     var state: Int = 0
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 1.6f * ctx.resources.displayMetrics.density
         color = 0x70FFFFFF
     }
+
     private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
         color = 0x99FFFFFF.toInt()
     }
+
     private val path = Path()
 
     private fun mixColor(a: Int, b: Int, amount: Float): Int {
         val f = amount.coerceIn(0f, 1f)
+
         return Color.rgb(
-            (Color.red(a) + (Color.red(b) - Color.red(a)) * f).toInt(),
-            (Color.green(a) + (Color.green(b) - Color.green(a)) * f).toInt(),
-            (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * f).toInt()
+            (Color.red(a) * (1f - f) + Color.red(b) * f).toInt(),
+            (Color.green(a) * (1f - f) + Color.green(b) * f).toInt(),
+            (Color.blue(a) * (1f - f) + Color.blue(b) * f).toInt()
         )
     }
 
     private fun rainbowColor(time: Float, offset: Float = 0f): Int {
         val hsv = floatArrayOf(
-            ((time * 55f + offset) % 360f + 360f) % 360f,
-            0.82f,
+            ((time * 65f + offset) % 360f + 360f) % 360f,
+            0.85f,
             1f
         )
         return Color.HSVToColor(hsv)
@@ -65,89 +71,105 @@ class BallView(ctx: Context) : View(ctx) {
         val density = resources.displayMetrics.density
         val time = SystemClock.uptimeMillis() / 1000f
 
-        val parts = pattern.split("|")
-        val basePattern = parts.getOrNull(0)
-            ?.lowercase()
-            ?.takeIf { it in listOf("hex", "dots", "plain") }
-            ?: "hex"
+        val parts = pattern.split(":")
+        val basePattern = parts.getOrNull(0) ?: "hex"
+        val effect = parts.getOrNull(1) ?: "none"
 
-        val effect = parts.getOrNull(1)?.lowercase() ?: "none"
+        val w = width.toFloat()
+        if (w <= 0f) return
 
-        val widthF = width.toFloat()
-        val cx = widthF / 2f
-        val cy = widthF / 2f + sin(time * 1.6f) * 4f * density
+        val cx = w / 2f
+
+        val movement = sin(time * 1.6f) * 4f * density
+        val cy = w / 2f + movement
+
+        val pulseSpeed = if (state == 3) 12f else 5f
 
         val pulse = when (effect) {
-            "pulse" -> 1f + 0.09f * sin(time * 3.5f)
+            "pulse" -> 1f + 0.10f * sin(time * pulseSpeed)
             else -> if (state == 1 || state == 3) {
                 1f + 0.07f * sin(
                     time * if (state == 3) 12f else 6f
                 )
-            } else 1f
+            } else {
+                1f
+            }
         }
 
-        val radius = widthF / 2f * 0.72f * pulse
+        val radius = w / 2f * 0.72f * pulse
 
-        var primary = tint
-        var secondary = tint2
+        var colour1 = tint
+        var colour2 = tint2
 
         when (effect) {
             "rainbow" -> {
-                primary = rainbowColor(time)
-                secondary = rainbowColor(time, 150f)
+                colour1 = rainbowColor(time)
+                colour2 = rainbowColor(time, 130f)
             }
 
             "aurora" -> {
-                primary = rainbowColor(time * 0.7f, 120f)
-                secondary = rainbowColor(time * 0.7f, 230f)
+                val wave = (sin(time * 1.8f) + 1f) / 2f
+                colour1 = mixColor(
+                    tint,
+                    0xFF22D3EE.toInt(),
+                    wave
+                )
+                colour2 = mixColor(
+                    if (tint2 != 0) tint2 else 0xFF9B6BFF.toInt(),
+                    0xFF10B981.toInt(),
+                    1f - wave
+                )
             }
         }
 
-        // Glow
+        // Outer glow
         val glowAmount = when (effect) {
-            "pulse" -> glow * (0.65f + 0.35f * abs(sin(time * 3f)))
-            "rainbow", "aurora" ->
-                glow * (0.8f + 0.2f * abs(sin(time * 2f)))
-            else -> glow
-        }.coerceIn(0f, 1f)
+            "pulse" -> {
+                (glow * (0.65f + 0.35f * sin(time * pulseSpeed)))
+                    .coerceIn(0f, 1f)
+            }
+            else -> glow.coerceIn(0f, 1f)
+        }
 
-        val glowAlpha = (170f * glowAmount).toInt()
+        val glowAlpha = (180f * glowAmount).toInt()
+            .coerceIn(0, 255)
 
         if (glowAlpha > 0) {
             paint.shader = RadialGradient(
                 cx,
                 cy,
-                radius * 1.5f,
+                radius * 1.4f,
                 intArrayOf(
                     Color.argb(
                         glowAlpha,
-                        Color.red(primary),
-                        Color.green(primary),
-                        Color.blue(primary)
+                        Color.red(colour1),
+                        Color.green(colour1),
+                        Color.blue(colour1)
                     ),
                     Color.TRANSPARENT
                 ),
                 null,
                 Shader.TileMode.CLAMP
             )
-            canvas.drawCircle(cx, cy, radius * 1.5f, paint)
+
+            canvas.drawCircle(cx, cy, radius * 1.4f, paint)
         }
 
         // Main glossy sphere
-        val dual = secondary != 0
+        val dual = colour2 != 0
 
         val colours = if (dual) {
             intArrayOf(
-                mixColor(primary, Color.WHITE, 0.55f),
-                primary,
-                secondary,
-                mixColor(secondary, Color.BLACK, 0.5f)
+                mixColor(colour1, Color.WHITE, 0.55f),
+                colour1,
+                colour2,
+                mixColor(colour2, Color.BLACK, 0.5f)
             )
         } else {
             intArrayOf(
-                mixColor(primary, Color.WHITE, 0.55f),
-                primary,
-                mixColor(primary, Color.BLACK, 0.65f)
+                mixColor(colour1, Color.WHITE, 0.55f),
+                colour1,
+                mixColor(colour1, Color.BLACK, 0.65f)
             )
         }
 
@@ -184,13 +206,9 @@ class BallView(ctx: Context) : View(ctx) {
             val speed = if (state == 2) 0.9f else 0.12f
             val shift = (time * speed) % dx
 
-            line.color = when (effect) {
-                "rainbow", "aurora" -> 0xA0FFFFFF.toInt()
-                else -> 0x70FFFFFF
-            }
-
             for (row in -4..4) {
                 for (col in -5..5) {
+
                     val ox = col * dx +
                         (if ((row and 1) == 1) dx / 2f else 0f) +
                         shift
@@ -205,7 +223,7 @@ class BallView(ctx: Context) : View(ctx) {
                             canvas.drawCircle(
                                 x,
                                 y,
-                                radius * 0.06f * cos(ox) * cos(oy) + 1f,
+                                maxOf(1f, radius * 0.045f),
                                 dot
                             )
                         }
@@ -268,7 +286,9 @@ class BallView(ctx: Context) : View(ctx) {
             paint
         )
 
-        // Continue animation
-        postInvalidateOnAnimation()
+        // Keep animated effects running.
+        if (effect != "none" || state != 0) {
+            postInvalidateOnAnimation()
+        }
     }
 }
