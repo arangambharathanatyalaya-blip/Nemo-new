@@ -1,3 +1,4 @@
+
 package com.nemo.ai
 
 import android.content.Context
@@ -6,15 +7,29 @@ import android.os.SystemClock
 import android.view.View
 import kotlin.math.*
 
-/** The glossy sphere. state: 0 idle, 1 awake, 2 thinking, 3 speaking.
- *  tint2 != 0 gives a two-colour (dual-tone) ball; pattern is "hex", "dots" or "plain"; glow is 0..1. */
+/**
+ * Nemo 4.0 animated orb.
+ *
+ * Pattern format:
+ *   hex
+ *   dots
+ *   plain
+ *   hex|rainbow
+ *   dots|aurora
+ *   plain|pulse
+ *
+ * Existing OverlayService can continue assigning:
+ * tint, tint2, glow and pattern.
+ */
 class BallView(ctx: Context) : View(ctx) {
+
     var tint: Int = 0xFF4F7CFF.toInt()
     var tint2: Int = 0
     var glow: Float = 0.7f
     var pattern: String = "hex"
-    var state = 0
-    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    var state: Int = 0
+
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 1.6f * ctx.resources.displayMetrics.density
@@ -26,67 +41,234 @@ class BallView(ctx: Context) : View(ctx) {
     }
     private val path = Path()
 
-    override fun onDraw(c: Canvas) {
-        val d = resources.displayMetrics.density
-        val t = SystemClock.uptimeMillis() / 1000f
-        val w = width.toFloat()
-        val cx = w / 2f
-        val cy = w / 2f + sin(t * 1.6f) * 4f * d
-        val pulse = if (state == 1 || state == 3) 1f + 0.07f * sin(t * (if (state == 3) 12f else 6f)) else 1f
-        val r = w / 2f * 0.72f * pulse
+    private fun mixColor(a: Int, b: Int, amount: Float): Int {
+        val f = amount.coerceIn(0f, 1f)
+        return Color.rgb(
+            (Color.red(a) + (Color.red(b) - Color.red(a)) * f).toInt(),
+            (Color.green(a) + (Color.green(b) - Color.green(a)) * f).toInt(),
+            (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * f).toInt()
+        )
+    }
 
-        val glowAlpha = (170 * glow).toInt().coerceIn(0, 255)
-        if (glowAlpha > 0) {
-            p.shader = RadialGradient(cx, cy, r * 1.35f,
-                intArrayOf(Color.argb(glowAlpha, Color.red(tint), Color.green(tint), Color.blue(tint)), Color.TRANSPARENT),
-                null, Shader.TileMode.CLAMP)
-            c.drawCircle(cx, cy, r * 1.35f, p)
+    private fun rainbowColor(time: Float, offset: Float = 0f): Int {
+        val hsv = floatArrayOf(
+            ((time * 55f + offset) % 360f + 360f) % 360f,
+            0.82f,
+            1f
+        )
+        return Color.HSVToColor(hsv)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+
+        val density = resources.displayMetrics.density
+        val time = SystemClock.uptimeMillis() / 1000f
+
+        val parts = pattern.split("|")
+        val basePattern = parts.getOrNull(0)
+            ?.lowercase()
+            ?.takeIf { it in listOf("hex", "dots", "plain") }
+            ?: "hex"
+
+        val effect = parts.getOrNull(1)?.lowercase() ?: "none"
+
+        val widthF = width.toFloat()
+        val cx = widthF / 2f
+        val cy = widthF / 2f + sin(time * 1.6f) * 4f * density
+
+        val pulse = when (effect) {
+            "pulse" -> 1f + 0.09f * sin(time * 3.5f)
+            else -> if (state == 1 || state == 3) {
+                1f + 0.07f * sin(
+                    time * if (state == 3) 12f else 6f
+                )
+            } else 1f
         }
 
-        val dual = tint2 != 0
-        val cols = if (dual) intArrayOf(mixColor(tint, Color.WHITE, .55f), tint, tint2, mixColor(tint2, Color.BLACK, .5f))
-        else intArrayOf(mixColor(tint, Color.WHITE, .55f), tint, mixColor(tint, Color.BLACK, .65f))
-        val pos = if (dual) floatArrayOf(0f, .35f, .7f, 1f) else floatArrayOf(0f, .45f, 1f)
-        p.shader = RadialGradient(cx - r * .35f, cy - r * .4f, r * 1.6f, cols, pos, Shader.TileMode.CLAMP)
-        c.drawCircle(cx, cy, r, p)
+        val radius = widthF / 2f * 0.72f * pulse
 
-        if (pattern != "plain") {
-            c.save()
-            c.clipPath(Path().apply { addCircle(cx, cy, r, Path.Direction.CW) })
-            val hr = 0.30f
-            val dx = hr * 1.7320508f
-            val dy = hr * 1.5f
-            val shift = (t * (if (state == 2) 0.9f else 0.12f)) % dx
-            for (row in -4..4) for (col in -5..5) {
-                val ox = col * dx + (if ((row and 1) == 1) dx / 2 else 0f) + shift
-                val oy = row * dy
-                if (pattern == "dots") {
-                    if (abs(ox) < 1.45f && abs(oy) < 1.45f) {
-                        val x = cx + r * cos(oy) * sin(ox)
-                        val y = cy + r * sin(oy)
-                        c.drawCircle(x, y, r * 0.06f * cos(ox) * cos(oy) + 1f, dot)
-                    }
-                    continue
-                }
-                path.reset()
-                var ok = true
-                for (k in 0..5) {
-                    val a = Math.toRadians(60.0 * k + 30.0).toFloat()
-                    val vx = ox + hr * cos(a)
-                    val vy = oy + hr * sin(a)
-                    if (abs(vx) > 1.45f || abs(vy) > 1.45f) { ok = false; break }
-                    val x = cx + r * cos(vy) * sin(vx)
-                    val y = cy + r * sin(vy)
-                    if (k == 0) path.moveTo(x, y) else path.lineTo(x, y)
-                }
-                if (ok) { path.close(); c.drawPath(path, line) }
+        var primary = tint
+        var secondary = tint2
+
+        when (effect) {
+            "rainbow" -> {
+                primary = rainbowColor(time)
+                secondary = rainbowColor(time, 150f)
             }
-            c.restore()
+
+            "aurora" -> {
+                primary = rainbowColor(time * 0.7f, 120f)
+                secondary = rainbowColor(time * 0.7f, 230f)
+            }
         }
 
-        p.shader = RadialGradient(cx - r * .4f, cy - r * .5f, r * .5f,
-            intArrayOf(0xB0FFFFFF.toInt(), Color.TRANSPARENT), null, Shader.TileMode.CLAMP)
-        c.drawCircle(cx - r * .4f, cy - r * .5f, r * .5f, p)
+        // Glow
+        val glowAmount = when (effect) {
+            "pulse" -> glow * (0.65f + 0.35f * abs(sin(time * 3f)))
+            "rainbow", "aurora" ->
+                glow * (0.8f + 0.2f * abs(sin(time * 2f)))
+            else -> glow
+        }.coerceIn(0f, 1f)
+
+        val glowAlpha = (170f * glowAmount).toInt()
+
+        if (glowAlpha > 0) {
+            paint.shader = RadialGradient(
+                cx,
+                cy,
+                radius * 1.5f,
+                intArrayOf(
+                    Color.argb(
+                        glowAlpha,
+                        Color.red(primary),
+                        Color.green(primary),
+                        Color.blue(primary)
+                    ),
+                    Color.TRANSPARENT
+                ),
+                null,
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawCircle(cx, cy, radius * 1.5f, paint)
+        }
+
+        // Main glossy sphere
+        val dual = secondary != 0
+
+        val colours = if (dual) {
+            intArrayOf(
+                mixColor(primary, Color.WHITE, 0.55f),
+                primary,
+                secondary,
+                mixColor(secondary, Color.BLACK, 0.5f)
+            )
+        } else {
+            intArrayOf(
+                mixColor(primary, Color.WHITE, 0.55f),
+                primary,
+                mixColor(primary, Color.BLACK, 0.65f)
+            )
+        }
+
+        val positions = if (dual) {
+            floatArrayOf(0f, 0.35f, 0.7f, 1f)
+        } else {
+            floatArrayOf(0f, 0.45f, 1f)
+        }
+
+        paint.shader = RadialGradient(
+            cx - radius * 0.35f,
+            cy - radius * 0.4f,
+            radius * 1.6f,
+            colours,
+            positions,
+            Shader.TileMode.CLAMP
+        )
+
+        canvas.drawCircle(cx, cy, radius, paint)
+
+        // Surface pattern
+        if (basePattern != "plain") {
+            canvas.save()
+
+            val clip = Path().apply {
+                addCircle(cx, cy, radius, Path.Direction.CW)
+            }
+            canvas.clipPath(clip)
+
+            val hexRadius = 0.30f
+            val dx = hexRadius * 1.7320508f
+            val dy = hexRadius * 1.5f
+
+            val speed = if (state == 2) 0.9f else 0.12f
+            val shift = (time * speed) % dx
+
+            line.color = when (effect) {
+                "rainbow", "aurora" -> 0xA0FFFFFF.toInt()
+                else -> 0x70FFFFFF
+            }
+
+            for (row in -4..4) {
+                for (col in -5..5) {
+                    val ox = col * dx +
+                        (if ((row and 1) == 1) dx / 2f else 0f) +
+                        shift
+
+                    val oy = row * dy
+
+                    if (basePattern == "dots") {
+                        if (abs(ox) < 1.45f && abs(oy) < 1.45f) {
+                            val x = cx + radius * cos(oy) * sin(ox)
+                            val y = cy + radius * sin(oy)
+
+                            canvas.drawCircle(
+                                x,
+                                y,
+                                radius * 0.06f * cos(ox) * cos(oy) + 1f,
+                                dot
+                            )
+                        }
+                        continue
+                    }
+
+                    path.reset()
+                    var valid = true
+
+                    for (k in 0..5) {
+                        val angle = Math.toRadians(
+                            60.0 * k + 30.0
+                        ).toFloat()
+
+                        val vx = ox + hexRadius * cos(angle)
+                        val vy = oy + hexRadius * sin(angle)
+
+                        if (abs(vx) > 1.45f || abs(vy) > 1.45f) {
+                            valid = false
+                            break
+                        }
+
+                        val x = cx + radius * cos(vy) * sin(vx)
+                        val y = cy + radius * sin(vy)
+
+                        if (k == 0) {
+                            path.moveTo(x, y)
+                        } else {
+                            path.lineTo(x, y)
+                        }
+                    }
+
+                    if (valid) {
+                        path.close()
+                        canvas.drawPath(path, line)
+                    }
+                }
+            }
+
+            canvas.restore()
+        }
+
+        // Glossy highlight
+        paint.shader = RadialGradient(
+            cx - radius * 0.4f,
+            cy - radius * 0.5f,
+            radius * 0.5f,
+            intArrayOf(
+                0xB0FFFFFF.toInt(),
+                Color.TRANSPARENT
+            ),
+            null,
+            Shader.TileMode.CLAMP
+        )
+
+        canvas.drawCircle(
+            cx - radius * 0.4f,
+            cy - radius * 0.5f,
+            radius * 0.5f,
+            paint
+        )
+
+        // Continue animation
         postInvalidateOnAnimation()
     }
 }
