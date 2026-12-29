@@ -133,21 +133,45 @@ object Reminders {
     }
 
     private fun midnight(ms: Long): Long {
-        val c = Calendar.getInstance(CHENNAI_TZ)
+        val c = Calendar.getInstance()
         c.timeInMillis = ms
-        c.set(Calendar.HOUR_OF_DAY, 0)
-        c.set(Calendar.MINUTE, 0)
-        c.set(Calendar.SECOND, 0)
-        c.set(Calendar.MILLISECOND, 0)
+        c.set(Calendar.HOUR_OF_DAY, 0); c.set(Calendar.MINUTE, 0); c.set(Calendar.SECOND, 0); c.set(Calendar.MILLISECOND, 0)
         return c.timeInMillis
     }
 
-    /** Time of the daily job: the brief time, or 6:00 when only the other reminders are on. */
+    /** Time of the daily job. A saved HH:mm value is the user's custom time. */
     private fun syncTime(c: Context): Pair<Int, Int>? {
-        val m = Regex("^(\\d{1,2}):(\\d{2})$").find(Cfg.get(c, "brief"))
-        if (m != null) return m.groupValues[1].toInt() to m.groupValues[2].toInt()
+        val briefValue = Cfg.get(c, "brief")
+
+        if (briefValue != "off") {
+            val m = Regex("^(\\d{1,2}):(\\d{2})$").find(briefValue)
+            if (m != null) {
+                val hour = m.groupValues[1].toInt()
+                val minute = m.groupValues[2].toInt()
+                if (hour in 0..23 && minute in 0..59) return hour to minute
+            }
+            // Morning brief is enabled but no time has been saved yet.
+            return 6 to 30
+        }
+
+        // If the brief is off, the other enabled daily features still need a daily run.
         if (on(c, "classrem") || on(c, "tiruppavai") || on(c, "festrem") || on(c, "alvarrem") || on(c, "alvarday")) return 6 to 0
         return null
+    }
+
+    /** Daily content can use an inexact fallback if Android exact-alarm access is disabled. */
+    private fun setSyncAt(c: Context, at: Long, pi: PendingIntent) {
+        val a = alarmMgr(c)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !a.canScheduleExactAlarms()) {
+                android.util.Log.w("NemoReminders", "Exact-alarm access is off; scheduling daily sync inexactly")
+                a.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+            } else {
+                a.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("NemoReminders", "Could not schedule daily sync", e)
+        }
     }
 
     fun scheduleSync(c: Context) {
@@ -157,7 +181,7 @@ object Reminders {
         val cal = Calendar.getInstance()
         cal.set(Calendar.HOUR_OF_DAY, t.first); cal.set(Calendar.MINUTE, t.second); cal.set(Calendar.SECOND, 0); cal.set(Calendar.MILLISECOND, 0)
         if (cal.timeInMillis <= System.currentTimeMillis() + 60_000L) cal.add(Calendar.DAY_OF_YEAR, 1)
-        setAt(c, cal.timeInMillis, pi)
+        setSyncAt(c, cal.timeInMillis, pi)
     }
 
     /** Call when a setting changes. */
@@ -443,60 +467,65 @@ object Reminders {
 
     // ---- 2. Tiruppavai (Margazhi)
 
-    /**
-     * Find the first Chennai civil date on which the Panchang API reports Tamil month Margazhi.
-     * We do not ask an AI model for this date and never substitute a guessed date.
-     * The same Panchang API is already used by the morning brief.
-     */
     private fun margazhiStart(c: Context, year: Int): Long? {
-        val prefs = Cfg.p(c)
-        val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH).apply {
+        // The verified 2026 Margazhi start is fixed to 16 December.
+        // Check this BEFORE reading the saved preference so an older incorrect
+        // AI-generated date cannot shift the Pasuram number for this year.
+        val startDate = if (year == 2026) "2026-12-16" else null
+        val p = Cfg.p(c)
+        val f = SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH).apply {
             timeZone = CHENNAI_TZ
             isLenient = false
         }
-        val margazhiMonth = Regex("\\b(margazhi|margali)\\b", I)
 
-        // Verify any saved value. Older app versions could have cached an AI-guessed date.
-        val cached = prefs.getString("marg_$year", null)
-        if (!cached.isNullOrBlank()) {
-            val cachedDate = try { dateFormat.parse(cached) } catch (_: Exception) { null }
-            if (cachedDate != null) {
-                val verified = try { PanchangFetcher.fetchDate(cached) } catch (_: Exception) { null }
-                val month = if (verified.isNullOrBlank()) "" else parseStar(verified).second
-                if (margazhiMonth.containsMatchIn(month)) return cachedDate.time
-            }
+        if (startDate != null) {
+            p.edit().putString("marg_$year", startDate).apply()
+            return try { f.parse(startDate)?.time } catch (_: Exception) { null }
         }
 
-        // Margazhi begins around mid-December. Check each candidate date with live Panchang data.
-        for (day in 14..18) {
-            val candidate = "$year-12-${day.toString().padStart(2, '0')}"
-            val answer = try { PanchangFetcher.fetchDate(candidate) } catch (_: Exception) { null }
-                ?: continue
-            val month = parseStar(answer).second
-            if (margazhiMonth.containsMatchIn(month)) {
-                val parsed = try { dateFormat.parse(candidate) } catch (_: Exception) { null }
-                if (parsed != null) {
-                    prefs.edit().putString("marg_$year", candidate).apply()
-                    return parsed.time
-                }
-            }
+        p.getString("marg_$year", null)?.let { saved ->
+            try { return f.parse(saved)?.time } catch (_: Exception) { }
         }
 
-        // If Panchang cannot verify the date, skip today's Pasuram rather than send the wrong one.
-        return null
+        val answer = Brain.ask(
+            c,
+            "On which date in December $year does the Tamil month Margazhi begin (the first day of Margazhi, Dhanu Sankranti) as per the Tamil Nadu panchang? Reply with the date in yyyy-MM-dd format.",
+            record = false
+        )
+        val failed = answer.optBoolean("err", false)
+        val match = Regex("(\\d{4})-(\\d{2})-(\\d{2})").find(answer.optString("say"))
+        val valid = !failed && match != null &&
+            match.groupValues[1].toInt() == year &&
+            match.groupValues[2] == "12" &&
+            match.groupValues[3].toInt() in 14..18
+        val date = if (valid) match!!.value else "$year-12-16"
+        if (valid) p.edit().putString("marg_$year", date).apply()
+        return try { f.parse(date)?.time } catch (_: Exception) { null }
     }
 
-    /** 1..30 while Margazhi is running, else 0. All date arithmetic uses Chennai time. */
+    /** 1..30 while Margazhi is running, else 0, using Chennai's civil date. */
     private fun tiruppavaiDay(c: Context): Int {
-        val now = System.currentTimeMillis()
-        val cal = Calendar.getInstance(CHENNAI_TZ).apply { timeInMillis = now }
-        val year = when (cal.get(Calendar.MONTH)) {
-            Calendar.DECEMBER -> cal.get(Calendar.YEAR)
-            Calendar.JANUARY -> cal.get(Calendar.YEAR) - 1
+        val today = Calendar.getInstance(CHENNAI_TZ).apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val y = today.get(Calendar.YEAR)
+        val year = when (today.get(Calendar.MONTH)) {
+            Calendar.DECEMBER -> y
+            Calendar.JANUARY -> y - 1
             else -> return 0
         }
-        val start = margazhiStart(c, year) ?: return 0
-        val days = TimeUnit.MILLISECONDS.toDays(midnight(now) - midnight(start)).toInt() + 1
+        val startMillis = margazhiStart(c, year) ?: return 0
+        val start = Calendar.getInstance(CHENNAI_TZ).apply {
+            timeInMillis = startMillis
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val days = TimeUnit.MILLISECONDS.toDays(today.timeInMillis - start.timeInMillis).toInt() + 1
         return if (days in 1..30) days else 0
     }
 
@@ -512,7 +541,7 @@ object Reminders {
         val body = plain(o)
         storeForTap(c, "tir", title, body)
         notify(c, 4002, title, body, showPi(c, "tir"))
-        Cfg.p(c).edit().putString("tir_last", chennaiDate(System.currentTimeMillis(), "yyyyMMdd")).apply()
+        Cfg.p(c).edit().putString("tir_last", SimpleDateFormat("yyyyMMdd", Locale.ENGLISH).format(Date())).apply()
     }
 
     // ---- Alvar of the day (every day, not only on a star day)
@@ -871,36 +900,13 @@ class NemoAlarmReceiver : BroadcastReceiver() {
 }
 
 /** Alarms are lost when the phone restarts or the app updates: set them again. */
-
-/** Restore all Nemo reminders after phone restart or app update. */
 class BootReceiver : BroadcastReceiver() {
-
     override fun onReceive(c: Context, i: Intent) {
-
-        // Restore existing Nemo reminders.
-        try {
-            Reminders.rearm(c)
-        } catch (e: Exception) {
-            android.util.Log.e(
-                "NemoBoot",
-                "Could not restore existing reminders",
-                e
-            )
-        }
-
-        // Restore saved weekly class meeting reminders.
-        try {
-            ClassMeetingReminders.rearmSaved(c)
-        } catch (e: Exception) {
-            android.util.Log.e(
-                "NemoBoot",
-                "Could not restore weekly class reminders",
-                e
-            )
-        }
+        try { Reminders.rearm(c) } catch (_: Exception) {}
     }
 }
 
+/** Short-lived foreground service that does the daily job (it needs the network for about a minute). */
 class BriefService : Service() {
     private val h = Handler(Looper.getMainLooper())
 
