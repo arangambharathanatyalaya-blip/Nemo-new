@@ -9,7 +9,6 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import java.util.Calendar
@@ -30,54 +29,79 @@ object ChatClassReminders {
     private const val STAGE_BEFORE = "before"
     private const val STAGE_START = "start"
 
-    // Supports 10:25 AM, 10 25 AM, 10 AM and 22:25.
-    private val timeRegex = Regex(
-        """(?<!\d)(2[0-3]|1[0-9]|0?[0-9])(?:(?:\s*:\s*|\s+)([0-5][0-9]))?\s*(AM|PM)?\b""",
+    private val timePattern = Regex(
+        """(?<!\d)(2[0-3]|1[0-9]|0?[0-9]|[1-9])(?:(?:\s*:\s*|\s+)([0-5][0-9]))?\s*(AM|PM)?\b""",
         RegexOption.IGNORE_CASE
     )
 
     fun handle(context: Context, message: String): String? {
-
         val text = message.trim()
 
-        if (!Regex(
-                """\bclass\b""",
-                RegexOption.IGNORE_CASE
-            ).containsMatchIn(text)
+        if (!Regex("""\bclass\b""", RegexOption.IGNORE_CASE)
+                .containsMatchIn(text)
         ) return null
 
-        val timeMatch = timeRegex.find(text)
-            ?: return "Please include the class time, for example: Paatu class at 10:25 AM tomorrow."
+        /*
+         * Prefer a time immediately following "at".
+         * This avoids accidentally reading numbers in phrases
+         * such as "Class 11 at 6:30 PM".
+         */
+        val atMatch = Regex(
+            """\b(?:at|by)\s+((?:2[0-3]|1[0-9]|0?[0-9]|[1-9])(?:(?:\s*:\s*|\s+)[0-5][0-9])?\s*(?:AM|PM)?)\b""",
+            RegexOption.IGNORE_CASE
+        ).find(text)
 
-        var hour = timeMatch.groupValues[1].toInt()
-
-        val minute = timeMatch.groupValues[2]
-            .takeIf { it.isNotBlank() }
-            ?.toInt() ?: 0
-
-        val meridiem = timeMatch.groupValues[3]
-            .uppercase(Locale.ROOT)
-
-        // Correct AM/PM conversion.
-        when (meridiem) {
-            "AM" -> {
-                if (hour == 12) hour = 0
+        val timeMatch = if (atMatch != null) {
+            val value = atMatch.groupValues[1]
+            val local = timePattern.find(value)
+            local?.let {
+                TimeData(
+                    hour = it.groupValues[1].toInt(),
+                    minute = it.groupValues[2]
+                        .takeIf(String::isNotBlank)
+                        ?.toInt() ?: 0,
+                    meridiem = it.groupValues[3].uppercase(Locale.ROOT),
+                    start = atMatch.range.first + atMatch.value.indexOf(value),
+                    end = atMatch.range.first +
+                        atMatch.value.indexOf(value) + it.range.last + 1
+                )
             }
+        } else {
+            val matches = timePattern.findAll(text).toList()
 
-            "PM" -> {
-                if (hour < 12) hour += 12
+            if (matches.isEmpty()) null
+            else {
+                val match = matches.last()
+                TimeData(
+                    hour = match.groupValues[1].toInt(),
+                    minute = match.groupValues[2]
+                        .takeIf(String::isNotBlank)
+                        ?.toInt() ?: 0,
+                    meridiem = match.groupValues[3].uppercase(Locale.ROOT),
+                    start = match.range.first,
+                    end = match.range.last + 1
+                )
             }
+        } ?: return "Please include the class time, for example: Paatu class at 10:25 AM tomorrow."
 
-            else -> {
-                // Without AM/PM, interpret as 24-hour time.
-                // 10:25 = 10:25 AM
-                // 22:25 = 10:25 PM
-            }
+        var hour = timeMatch.hour
+        val minute = timeMatch.minute
+
+        when (timeMatch.meridiem) {
+            "AM" -> if (hour == 12) hour = 0
+            "PM" -> if (hour < 12) hour += 12
         }
 
-        if (hour !in 0..23) {
+        if (hour !in 0..23 || minute !in 0..59) {
             return "Please check the class time."
         }
+
+        val dateMatch = Regex(
+            """\b(today|tomorrow|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b""",
+            RegexOption.IGNORE_CASE
+        ).find(text)
+
+        val dateText = dateMatch?.value?.lowercase(Locale.ROOT)
 
         val now = System.currentTimeMillis()
 
@@ -88,20 +112,11 @@ object ChatClassReminders {
             set(Calendar.MINUTE, minute)
         }
 
-        val dateText = Regex(
-            """\b(today|tomorrow|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b""",
-            RegexOption.IGNORE_CASE
-        ).find(text)?.value?.lowercase(Locale.ROOT)
-
         when (dateText) {
-
-            "tomorrow" -> {
-                calendar.add(Calendar.DAY_OF_YEAR, 1)
-            }
+            "tomorrow" -> calendar.add(Calendar.DAY_OF_YEAR, 1)
 
             "monday", "tuesday", "wednesday",
             "thursday", "friday", "saturday", "sunday" -> {
-
                 val target = when (dateText) {
                     "sunday" -> Calendar.SUNDAY
                     "monday" -> Calendar.MONDAY
@@ -115,14 +130,25 @@ object ChatClassReminders {
                 val current = calendar.get(Calendar.DAY_OF_WEEK)
                 var days = (target - current + 7) % 7
 
-                if (
-                    days == 0 &&
-                    calendar.timeInMillis <= now
-                ) {
+                if (days == 0 && calendar.timeInMillis <= now) {
                     days = 7
                 }
 
                 calendar.add(Calendar.DAY_OF_YEAR, days)
+            }
+
+            else -> {
+                /*
+                 * If the user didn't specify a date and today's
+                 * time has passed, use the next day's occurrence.
+                 * Explicit "today" is never silently moved.
+                 */
+                if (calendar.timeInMillis <= now) {
+                    if (dateText == "today") {
+                        return "That class time has already passed today. Please give a future time."
+                    }
+                    calendar.add(Calendar.DAY_OF_YEAR, 1)
+                }
             }
         }
 
@@ -132,22 +158,21 @@ object ChatClassReminders {
             return "That class time has already passed. Please give a future time."
         }
 
-        // Extract class name.
         var className = text.substring(
             0,
-            timeMatch.range.first
+            timeMatch.start
         )
             .replace(
                 Regex("""(?i)^\s*(nemo[, ]*|please\s+)?"""),
                 ""
             )
             .replace(
-                Regex("""(?i)\s+at\s*$"""),
+                Regex("""(?i)\s+(at|by)\s*$"""),
                 ""
             )
             .trim(' ', ',', '-', ':')
 
-        if (!className.contains("class", true)) {
+        if (!className.contains("class", ignoreCase = true)) {
             return "Please include the class name, for example: Mirudangam class at 10 AM tomorrow."
         }
 
@@ -155,7 +180,6 @@ object ChatClassReminders {
             .replace(Regex("""\s+"""), " ")
             .trim()
 
-        // Optional meeting link.
         val linkMatch = Regex(
             """https?://[^\s,]+""",
             RegexOption.IGNORE_CASE
@@ -167,7 +191,6 @@ object ChatClassReminders {
 
         if (link.isNotBlank()) {
             val uri = Uri.parse(link)
-
             if (
                 uri.scheme !in listOf("http", "https") ||
                 uri.host.isNullOrBlank()
@@ -176,7 +199,6 @@ object ChatClassReminders {
             }
         }
 
-        // Detect platform.
         val platformMatch = Regex(
             """(?i)\bon\s+(Google Meet|Zoom|Arattai)\b"""
         ).find(text)
@@ -227,7 +249,6 @@ object ChatClassReminders {
         )
 
         if (!beforeScheduled || !startScheduled) {
-
             cancelAlarm(context, id, STAGE_BEFORE)
             cancelAlarm(context, id, STAGE_START)
 
@@ -256,7 +277,11 @@ object ChatClassReminders {
 
         val dateDescription = when (dateText) {
             "tomorrow" -> "tomorrow"
-            null, "today" -> "today"
+            "today" -> "today"
+            null -> if (calendar.get(Calendar.DAY_OF_YEAR) ==
+                Calendar.getInstance().get(Calendar.DAY_OF_YEAR)
+            ) "today" else "tomorrow"
+
             else -> dateText.replaceFirstChar {
                 it.uppercase()
             }
@@ -269,6 +294,14 @@ object ChatClassReminders {
             "I'll notify you 15 minutes before the class and again when it starts."
     }
 
+    private data class TimeData(
+        val hour: Int,
+        val minute: Int,
+        val meridiem: String,
+        val start: Int,
+        val end: Int
+    )
+
     private fun scheduleAlarm(
         context: Context,
         alarmManager: AlarmManager,
@@ -276,7 +309,6 @@ object ChatClassReminders {
         stage: String,
         time: Long
     ): Boolean {
-
         val intent = Intent(
             context,
             ChatClassReminderReceiver::class.java
@@ -302,7 +334,6 @@ object ChatClassReminders {
         )
 
         return try {
-
             if (
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                 !alarmManager.canScheduleExactAlarms()
@@ -319,9 +350,7 @@ object ChatClassReminders {
                     pendingIntent
                 )
             }
-
             true
-
         } catch (_: Exception) {
             false
         }
@@ -332,7 +361,6 @@ object ChatClassReminders {
         id: Int,
         stage: String
     ) {
-
         val requestCode = if (stage == STAGE_BEFORE) {
             id
         } else {
@@ -359,61 +387,44 @@ object ChatClassReminders {
             val manager = context.getSystemService(
                 Context.ALARM_SERVICE
             ) as AlarmManager
-
             manager.cancel(it)
             it.cancel()
         }
     }
 
-    // Find the correct installed application.
     private fun getPlatformIntent(
         context: Context,
         platform: String,
         link: String
     ): Pair<Intent, Boolean> {
-
         if (link.isNotBlank()) {
             return Pair(
-                Intent(
-                    Intent.ACTION_VIEW,
-                    Uri.parse(link)
-                ),
+                Intent(Intent.ACTION_VIEW, Uri.parse(link))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 true
             )
         }
 
         val packages = when {
-            platform.contains(
-                "Google Meet",
-                ignoreCase = true
-            ) -> listOf(
+            platform.contains("Google Meet", true) -> listOf(
                 "com.google.android.apps.tachyon",
                 "com.google.android.apps.meetings"
             )
 
-            platform.contains(
-                "Zoom",
-                ignoreCase = true
-            ) -> listOf(
+            platform.contains("Zoom", true) -> listOf(
                 "us.zoom.videomeetings"
             )
 
-            platform.contains(
-                "Arattai",
-                ignoreCase = true
-            ) -> listOf(
+            platform.contains("Arattai", true) -> listOf(
                 "com.aratai.chat"
             )
 
             else -> emptyList()
         }
 
-        val packageManager = context.packageManager
-
         for (packageName in packages) {
-
             val launchIntent =
-                packageManager.getLaunchIntentForPackage(
+                context.packageManager.getLaunchIntentForPackage(
                     packageName
                 )
 
@@ -422,17 +433,12 @@ object ChatClassReminders {
                     Intent.FLAG_ACTIVITY_NEW_TASK or
                         Intent.FLAG_ACTIVITY_CLEAR_TOP
                 )
-
                 return Pair(launchIntent, true)
             }
         }
 
-        // If the platform app is unavailable, open Nemo.
         return Pair(
-            Intent(
-                context,
-                MainActivity::class.java
-            ).addFlags(
+            Intent(context, MainActivity::class.java).addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
                     Intent.FLAG_ACTIVITY_CLEAR_TOP
             ),
@@ -445,23 +451,16 @@ object ChatClassReminders {
         id: Int,
         stage: String
     ) {
-
         val prefs = context.getSharedPreferences(
             PREFS,
             Context.MODE_PRIVATE
         )
 
-        val saved = prefs.getString(
-            "reminder_$id",
-            null
-        ) ?: return
-
+        val saved = prefs.getString("reminder_$id", null) ?: return
         val parts = saved.split('\n')
 
         if (parts.size != 4) {
-            prefs.edit()
-                .remove("reminder_$id")
-                .apply()
+            prefs.edit().remove("reminder_$id").apply()
             return
         }
 
@@ -483,17 +482,13 @@ object ChatClassReminders {
             )
         }
 
-        val builder = if (
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-        ) {
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(context, CHANNEL)
         } else {
             @Suppress("DEPRECATION")
             Notification.Builder(context)
         }
 
-        // Both notifications can open the platform app,
-        // even when no meeting URL was supplied.
         val (openIntent, appAvailable) = getPlatformIntent(
             context,
             platform,
@@ -502,40 +497,25 @@ object ChatClassReminders {
 
         val contentIntent = PendingIntent.getActivity(
             context,
-            id + if (stage == STAGE_BEFORE) {
-                100000
-            } else {
-                200000
-            },
+            id + if (stage == STAGE_BEFORE) 100000 else 200000,
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or
                 PendingIntent.FLAG_IMMUTABLE
         )
 
         val notification = if (stage == STAGE_BEFORE) {
-
             builder
-                .setSmallIcon(
-                    android.R.drawable.ic_dialog_info
-                )
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
                 .setContentTitle("Class in 15 minutes 🎓")
-                .setContentText(
-                    "$className on $platform"
-                )
+                .setContentText("$className on $platform")
                 .setContentIntent(contentIntent)
                 .setAutoCancel(true)
                 .setPriority(Notification.PRIORITY_HIGH)
                 .build()
-
         } else {
-
             builder
-                .setSmallIcon(
-                    android.R.drawable.ic_dialog_info
-                )
-                .setContentTitle(
-                    "Class starting now: $className"
-                )
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle("Class starting now: $className")
                 .setContentText(
                     when {
                         link.isNotBlank() ->
@@ -560,9 +540,7 @@ object ChatClassReminders {
         )
 
         if (stage == STAGE_START) {
-            prefs.edit()
-                .remove("reminder_$id")
-                .apply()
+            prefs.edit().remove("reminder_$id").apply()
         }
     }
 }
@@ -573,30 +551,15 @@ class ChatClassReminderReceiver : BroadcastReceiver() {
         context: Context,
         intent: Intent
     ) {
+        if (intent.action != "com.nemo.ai.CHAT_CLASS_REMINDER_FIRE") {
+            return
+        }
 
-        if (
-            intent.action !=
-            "com.nemo.ai.CHAT_CLASS_REMINDER_FIRE"
-        ) return
+        val id = intent.getIntExtra("chat_class_id", -1)
+        val stage = intent.getStringExtra("chat_class_stage") ?: return
 
-        val id = intent.getIntExtra(
-            "chat_class_id",
-            -1
-        )
-
-        val stage = intent.getStringExtra(
-            "chat_class_stage"
-        ) ?: return
-
-        if (
-            id != -1 &&
-            stage in listOf("before", "start")
-        ) {
-            ChatClassReminders.deliver(
-                context,
-                id,
-                stage
-            )
+        if (id != -1 && stage in listOf("before", "start")) {
+            ChatClassReminders.deliver(context, id, stage)
         }
     }
 }
