@@ -1,4 +1,5 @@
 
+
 <!DOCTYPE html>
 <html>
 <head>
@@ -421,13 +422,9 @@ function addChat(){
   return b;
  }
 
- /* CAMERA */
  const camera=makeButton('attachbtn','📸','Take a photo','camera');
-
- /* GALLERY */
  const gallery=makeButton('attachbtn','🖼️','Choose a photo','gallery');
 
- /* MICROPHONE */
  const mic=document.createElement('button');
  mic.type='button';
  mic.className='micbtn';
@@ -435,15 +432,17 @@ function addChat(){
  mic.title='Speak to type';
  mic.setAttribute('aria-label','Voice typing');
  mic.onclick=e=>{
-  e.preventDefault();e.stopPropagation();enable();
+  e.preventDefault();
+  e.stopPropagation();
+  enable();
   if(typeof Android!=='undefined'&&typeof Android.dictate==='function'){
    bridge('dictate');
   }else{
-   add('⚠️ Voice typing is not connected yet.','say');rs();
+   add('⚠️ Voice typing is not connected yet.','say');
+   rs();
   }
  };
 
- /* SEND */
  const send=document.createElement('button');
  send.type='submit';
  send.className='sendbtn';
@@ -455,7 +454,10 @@ function addChat(){
  r.onsubmit=e=>{
   e.preventDefault();
   const t=i.value.trim();
-  if(t){i.value='';bridge('ask',t)}
+  if(t){
+   i.value='';
+   bridge('ask',t);
+  }
  };
 
  card.appendChild(r);
@@ -485,20 +487,27 @@ function show(q,o){
   document.body.classList.remove('fs');
   card.innerHTML='';
   const close=document.createElement('div');
-  close.className='x';close.textContent='✕';
-  close.onclick=()=>bridge('close');card.appendChild(close);
+  close.className='x';
+  close.textContent='✕';
+  close.onclick=()=>bridge('close');
+  card.appendChild(close);
 
   if(o.thinking){
    if(q)add('“'+q+'”','q');
    const d=document.createElement('div');
-   d.className='dots';d.innerHTML='<span></span><span></span><span></span>';
-   card.appendChild(d);rs();return;
+   d.className='dots';
+   d.innerHTML='<span></span><span></span><span></span>';
+   card.appendChild(d);
+   rs();
+   return;
   }
+
   if(q)add('“'+q+'”','q');
 
   if(o.image){
    const im=document.createElement('img');
-   im.className='pic';im.onload=rs;
+   im.className='pic';
+   im.onload=rs;
    im.onerror=()=>add('Image could not be displayed.','say');
    im.src='data:'+(o.mime||'image/jpeg')+';base64,'+o.image;
    blk(im);
@@ -525,7 +534,8 @@ function show(q,o){
     const tr=document.createElement('tr');
     [].concat(row).forEach(v=>{
      const e=document.createElement('td');
-     e.textContent=String(v??'');tr.appendChild(e);
+     e.textContent=String(v??'');
+     tr.appendChild(e);
     });
     tb.querySelector('tbody').appendChild(tr);
    });
@@ -553,11 +563,13 @@ function show(q,o){
   addChat();
   window.scrollTo(0,0);
   rs();
+
  }catch(e){
   console.log("Nemo answer display error:",e);
   card.innerHTML='';
   add('Nemo could not display this answer. Please try again.','say');
-  addChat();rs();
+  addChat();
+  rs();
  }
 }
 
@@ -565,29 +577,54 @@ function showHistory(items){
  try{
   card.innerHTML='';
   const close=document.createElement('div');
-  close.className='x';close.textContent='✕';
-  close.onclick=()=>bridge('close');card.appendChild(close);
+  close.className='x';
+  close.textContent='✕';
+  close.onclick=()=>bridge('close');
+  card.appendChild(close);
+
   const title=document.createElement('div');
-  title.className='ht';title.textContent='Previous conversation';
+  title.className='ht';
+  title.textContent='Previous conversation';
   card.appendChild(title);
+
   if(!items||!items.length){
-   add('No earlier chats yet.','say');addChat();rs();return;
+   add('No earlier chats yet.','say');
+   addChat();
+   rs();
+   return;
   }
+
   items.forEach(o=>{
    const d=document.createElement('div');
    d.className='hd';
-   d.textContent=new Date(o.t).toLocaleString([],{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'});
+   d.textContent=new Date(o.t).toLocaleString([],{
+    day:'numeric',
+    month:'short',
+    hour:'numeric',
+    minute:'2-digit'
+   });
    card.appendChild(d);
+
    const q=document.createElement('div');
-   q.className='hq';q.textContent=o.q||'';card.appendChild(q);
+   q.className='hq';
+   q.textContent=o.q||'';
+   card.appendChild(q);
+
    const a=document.createElement('div');
-   a.className='ha';a.textContent=o.a||'';card.appendChild(a);
+   a.className='ha';
+   a.textContent=o.a||'';
+   card.appendChild(a);
   });
-  addChat();rs();
+
+  addChat();
+  rs();
   setTimeout(()=>window.scrollTo(0,document.body.scrollHeight),350);
+
  }catch(e){
   console.log("Nemo history error:",e);
-  card.innerHTML='';add('Unable to display chat history.','say');rs();
+  card.innerHTML='';
+  add('Unable to display chat history.','say');
+  rs();
  }
 }
 
