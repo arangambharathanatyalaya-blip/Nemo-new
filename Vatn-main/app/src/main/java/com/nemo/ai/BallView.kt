@@ -7,96 +7,137 @@ import android.os.SystemClock
 import android.view.View
 import kotlin.math.*
 
-/**
- * Nemo animated floating orb.
- *
- * Supported patterns:
- * hex, dots, plain
- *
- * Supported effects:
- * none, rainbow, pulse, aurora
- *
- * Pattern and effect are stored together:
- * "hex:rainbow"
- */
-
 class BallView(ctx: Context) : View(ctx) {
 
-    var tint: Int = 0xFF4F7CFF.toInt()
-    var tint2: Int = 0
-    var glow: Float = 0.7f
+    private val density = ctx.resources.displayMetrics.density
 
-    // Example: hex:rainbow
+    var tint: Int = 0xFF4F7CFF.toInt()
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    var tint2: Int = 0
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    var glow: Float = 0.7f
+        set(value) {
+            field = value.coerceIn(0f, 1f)
+            invalidate()
+        }
+
     var pattern: String = "hex:none"
+        set(value) {
+            field = value
+            val parts = value.lowercase().split(":", limit = 2)
+            basePattern = parts.getOrNull(0) ?: "hex"
+            effect = parts.getOrNull(1) ?: "none"
+            invalidate()
+        }
 
     var state: Int = 0
+        set(value) {
+            field = value
+            invalidate()
+        }
 
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var basePattern = "hex"
+    private var effect = "none"
 
-    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 1.6f * ctx.resources.displayMetrics.density
-        color = 0x70FFFFFF
+    private val spherePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        isDither = true
     }
 
-    private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        isDither = true
+    }
+
+    private val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+
+    private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.2f * density
+        color = 0x70FFFFFF
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
         color = 0x99FFFFFF.toInt()
     }
 
     private val path = Path()
 
+    private val dualColours = IntArray(4)
+    private val singleColours = IntArray(3)
+
+    private val dualPositions = floatArrayOf(0f, 0.35f, 0.7f, 1f)
+    private val singlePositions = floatArrayOf(0f, 0.45f, 1f)
+
+    private val hsv = floatArrayOf(0f, 0.85f, 1f)
+
+    private val hexRadius = 0.30f
+    private val hexDx = hexRadius * 1.7320508f
+    private val hexDy = hexRadius * 1.5f
+
+    private val hexAngles = FloatArray(6) { index ->
+        Math.toRadians(60.0 * index + 30.0).toFloat()
+    }
+
+    private val hexCos = FloatArray(6) { cos(hexAngles[it]) }
+    private val hexSin = FloatArray(6) { sin(hexAngles[it]) }
+
     private fun mixColor(a: Int, b: Int, amount: Float): Int {
         val f = amount.coerceIn(0f, 1f)
+        val inv = 1f - f
 
         return Color.rgb(
-            (Color.red(a) * (1f - f) + Color.red(b) * f).toInt(),
-            (Color.green(a) * (1f - f) + Color.green(b) * f).toInt(),
-            (Color.blue(a) * (1f - f) + Color.blue(b) * f).toInt()
+            (Color.red(a) * inv + Color.red(b) * f).toInt(),
+            (Color.green(a) * inv + Color.green(b) * f).toInt(),
+            (Color.blue(a) * inv + Color.blue(b) * f).toInt()
         )
     }
 
     private fun rainbowColor(time: Float, offset: Float = 0f): Int {
-        val hsv = floatArrayOf(
-            ((time * 65f + offset) % 360f + 360f) % 360f,
-            0.85f,
-            1f
-        )
+        hsv[0] = ((time * 65f + offset) % 360f + 360f) % 360f
         return Color.HSVToColor(hsv)
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
 
-        val density = resources.displayMetrics.density
-        val time = SystemClock.uptimeMillis() / 1000f
-
-        val parts = pattern.split(":")
-        val basePattern = parts.getOrNull(0) ?: "hex"
-        val effect = parts.getOrNull(1) ?: "none"
-
         val w = width.toFloat()
         if (w <= 0f) return
 
-        val cx = w / 2f
+        val time = SystemClock.uptimeMillis() / 1000f
 
+        val cx = w * 0.5f
         val movement = sin(time * 1.6f) * 4f * density
-        val cy = w / 2f + movement
+        val cy = w * 0.5f + movement
 
         val pulseSpeed = if (state == 3) 12f else 5f
 
-        val pulse = when (effect) {
-            "pulse" -> 1f + 0.10f * sin(time * pulseSpeed)
-            else -> if (state == 1 || state == 3) {
+        val pulse = when {
+            effect == "pulse" ->
+                1f + 0.10f * sin(time * pulseSpeed)
+
+            state == 1 || state == 3 ->
                 1f + 0.07f * sin(
                     time * if (state == 3) 12f else 6f
                 )
-            } else {
-                1f
-            }
+
+            else -> 1f
         }
 
-        val radius = w / 2f * 0.72f * pulse
+        val radius = w * 0.36f * pulse
 
         var colour1 = tint
         var colour2 = tint2
@@ -108,12 +149,14 @@ class BallView(ctx: Context) : View(ctx) {
             }
 
             "aurora" -> {
-                val wave = (sin(time * 1.8f) + 1f) / 2f
+                val wave = (sin(time * 1.8f) + 1f) * 0.5f
+
                 colour1 = mixColor(
                     tint,
                     0xFF22D3EE.toInt(),
                     wave
                 )
+
                 colour2 = mixColor(
                     if (tint2 != 0) tint2 else 0xFF9B6BFF.toInt(),
                     0xFF10B981.toInt(),
@@ -123,25 +166,22 @@ class BallView(ctx: Context) : View(ctx) {
         }
 
         // Outer glow
-        val glowAmount = when (effect) {
-            "pulse" -> {
-                (glow * (0.65f + 0.35f * sin(time * pulseSpeed)))
-                    .coerceIn(0f, 1f)
-            }
-            else -> glow.coerceIn(0f, 1f)
-        }
+        val glowAmount = if (effect == "pulse") {
+            glow * (0.65f + 0.35f * sin(time * pulseSpeed))
+        } else {
+            glow
+        }.coerceIn(0f, 1f)
 
-        val glowAlpha = (180f * glowAmount).toInt()
-            .coerceIn(0, 255)
+        if (glowAmount > 0.01f) {
+            val alpha = (180f * glowAmount).toInt()
 
-        if (glowAlpha > 0) {
-            paint.shader = RadialGradient(
+            glowPaint.shader = RadialGradient(
                 cx,
                 cy,
                 radius * 1.4f,
                 intArrayOf(
                     Color.argb(
-                        glowAlpha,
+                        alpha,
                         Color.red(colour1),
                         Color.green(colour1),
                         Color.blue(colour1)
@@ -152,94 +192,101 @@ class BallView(ctx: Context) : View(ctx) {
                 Shader.TileMode.CLAMP
             )
 
-            canvas.drawCircle(cx, cy, radius * 1.4f, paint)
+            canvas.drawCircle(
+                cx,
+                cy,
+                radius * 1.4f,
+                glowPaint
+            )
         }
 
         // Main glossy sphere
         val dual = colour2 != 0
 
-        val colours = if (dual) {
-            intArrayOf(
-                mixColor(colour1, Color.WHITE, 0.55f),
-                colour1,
-                colour2,
-                mixColor(colour2, Color.BLACK, 0.5f)
+        if (dual) {
+            dualColours[0] = mixColor(colour1, Color.WHITE, 0.55f)
+            dualColours[1] = colour1
+            dualColours[2] = colour2
+            dualColours[3] = mixColor(colour2, Color.BLACK, 0.5f)
+
+            spherePaint.shader = RadialGradient(
+                cx - radius * 0.35f,
+                cy - radius * 0.4f,
+                radius * 1.6f,
+                dualColours,
+                dualPositions,
+                Shader.TileMode.CLAMP
             )
         } else {
-            intArrayOf(
-                mixColor(colour1, Color.WHITE, 0.55f),
-                colour1,
-                mixColor(colour1, Color.BLACK, 0.65f)
+            singleColours[0] = mixColor(colour1, Color.WHITE, 0.55f)
+            singleColours[1] = colour1
+            singleColours[2] = mixColor(colour1, Color.BLACK, 0.65f)
+
+            spherePaint.shader = RadialGradient(
+                cx - radius * 0.35f,
+                cy - radius * 0.4f,
+                radius * 1.6f,
+                singleColours,
+                singlePositions,
+                Shader.TileMode.CLAMP
             )
         }
 
-        val positions = if (dual) {
-            floatArrayOf(0f, 0.35f, 0.7f, 1f)
-        } else {
-            floatArrayOf(0f, 0.45f, 1f)
-        }
-
-        paint.shader = RadialGradient(
-            cx - radius * 0.35f,
-            cy - radius * 0.4f,
-            radius * 1.6f,
-            colours,
-            positions,
-            Shader.TileMode.CLAMP
-        )
-
-        canvas.drawCircle(cx, cy, radius, paint)
+        canvas.drawCircle(cx, cy, radius, spherePaint)
 
         // Surface pattern
         if (basePattern != "plain") {
             canvas.save()
+            canvas.clipRect(
+                cx - radius,
+                cy - radius,
+                cx + radius,
+                cy + radius
+            )
 
-            val clip = Path().apply {
-                addCircle(cx, cy, radius, Path.Direction.CW)
-            }
-            canvas.clipPath(clip)
-
-            val hexRadius = 0.30f
-            val dx = hexRadius * 1.7320508f
-            val dy = hexRadius * 1.5f
+            canvas.clipPath(
+                Path().apply {
+                    addCircle(cx, cy, radius, Path.Direction.CW)
+                }
+            )
 
             val speed = if (state == 2) 0.9f else 0.12f
-            val shift = (time * speed) % dx
+            val shift = (time * speed) % hexDx
 
-            for (row in -4..4) {
-                for (col in -5..5) {
+            // Fewer pattern cells = less work per frame.
+            for (row in -3..3) {
+                for (col in -4..4) {
 
-                    val ox = col * dx +
-                        (if ((row and 1) == 1) dx / 2f else 0f) +
+                    val ox = col * hexDx +
+                        (if ((row and 1) == 1) hexDx * 0.5f else 0f) +
                         shift
 
-                    val oy = row * dy
+                    val oy = row * hexDy
+
+                    if (abs(ox) > 1.45f || abs(oy) > 1.45f) {
+                        continue
+                    }
 
                     if (basePattern == "dots") {
-                        if (abs(ox) < 1.45f && abs(oy) < 1.45f) {
-                            val x = cx + radius * cos(oy) * sin(ox)
-                            val y = cy + radius * sin(oy)
+                        val x = cx + radius * cos(oy) * sin(ox)
+                        val y = cy + radius * sin(oy)
 
-                            canvas.drawCircle(
-                                x,
-                                y,
-                                maxOf(1f, radius * 0.045f),
-                                dot
-                            )
-                        }
+                        canvas.drawCircle(
+                            x,
+                            y,
+                            maxOf(1f, radius * 0.045f),
+                            dotPaint
+                        )
+
                         continue
                     }
 
                     path.reset()
                     var valid = true
 
-                    for (k in 0..5) {
-                        val angle = Math.toRadians(
-                            60.0 * k + 30.0
-                        ).toFloat()
-
-                        val vx = ox + hexRadius * cos(angle)
-                        val vy = oy + hexRadius * sin(angle)
+                    for (k in 0 until 6) {
+                        val vx = ox + hexRadius * hexCos[k]
+                        val vy = oy + hexRadius * hexSin[k]
 
                         if (abs(vx) > 1.45f || abs(vy) > 1.45f) {
                             valid = false
@@ -258,7 +305,7 @@ class BallView(ctx: Context) : View(ctx) {
 
                     if (valid) {
                         path.close()
-                        canvas.drawPath(path, line)
+                        canvas.drawPath(path, linePaint)
                     }
                 }
             }
@@ -267,7 +314,7 @@ class BallView(ctx: Context) : View(ctx) {
         }
 
         // Glossy highlight
-        paint.shader = RadialGradient(
+        highlightPaint.shader = RadialGradient(
             cx - radius * 0.4f,
             cy - radius * 0.5f,
             radius * 0.5f,
@@ -283,12 +330,19 @@ class BallView(ctx: Context) : View(ctx) {
             cx - radius * 0.4f,
             cy - radius * 0.5f,
             radius * 0.5f,
-            paint
+            highlightPaint
         )
 
-        // Keep animated effects running.
+        // Animate only when an effect or active state needs it.
         if (effect != "none" || state != 0) {
             postInvalidateOnAnimation()
         }
+    }
+
+    override fun onDetachedFromWindow() {
+        spherePaint.shader = null
+        glowPaint.shader = null
+        highlightPaint.shader = null
+        super.onDetachedFromWindow()
     }
 }
