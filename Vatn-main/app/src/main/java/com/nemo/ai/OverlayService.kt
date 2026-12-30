@@ -1,4 +1,3 @@
-
 package com.nemo.ai
 
 import android.Manifest
@@ -255,15 +254,19 @@ class OverlayService : Service() {
     private fun ballSize() =
         (110 * dp * Cfg.get(this, "size").toFloat()).toInt()
 
-    /** Swaps the default "vats" for the nickname you chose (Call me: bro / boss / ...). */
+    /** Swaps the default "vats" for the nickname you chose. */
     private fun nk(s: String): String {
         val n = Cfg.get(this, "nick")
-        return if (n == "vats") s else s.replace(Regex("\\bvats\\b", RegexOption.IGNORE_CASE), n)
+        return if (n == "vats") s else s.replace(
+            Regex("\\bvats\\b", RegexOption.IGNORE_CASE), n
+        )
     }
 
     private fun nickFix(o: JSONObject): JSONObject {
         if (Cfg.get(this, "nick") == "vats") return o
-        for (k in listOf("say", "doc")) if (o.has(k)) o.put(k, nk(o.optString(k)))
+        for (k in listOf("say", "doc")) {
+            if (o.has(k)) o.put(k, nk(o.optString(k)))
+        }
         return o
     }
 
@@ -304,7 +307,7 @@ class OverlayService : Service() {
         js("setup('${hex(ball.tint)}',${dark()})")
 
         if (ttsReady) {
-            tts?.language = Locale.forLanguageTag(vlang())
+            configureNemoVoice()
         }
 
         val v = Cfg.get(this, "voice")
@@ -487,7 +490,9 @@ class OverlayService : Service() {
         val cy = ballLp.y + ballLp.height / 2f
         val a0 = atan2(s.y / 2f - cy, s.x / 2f - cx)
 
-        val spread = floatArrayOf(-100f, -75f, -50f, -25f, 0f, 25f, 50f, 75f, 100f)
+        val spread = floatArrayOf(
+            -100f, -75f, -50f, -25f, 0f, 25f, 50f, 75f, 100f
+        )
 
         val items = listOf(
             "⌨️" to "Type",
@@ -617,7 +622,10 @@ class OverlayService : Service() {
             4 -> launchQuick("formula")
             5 -> ask("Latest NTA and JEE news, then today's top current affairs and sports headlines")
             6 -> askScreen("Read my screen and help me with what is on it")
-            7 -> startActivity(Intent(this, PhotoPickerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            7 -> startActivity(
+                Intent(this, PhotoPickerActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
             else -> launchQuick("more")
         }
     }
@@ -665,10 +673,14 @@ class OverlayService : Service() {
         }
 
         @JavascriptInterface
-        fun pdf() { h.post { exportLast("pdf", true) } }
+        fun pdf() {
+            h.post { exportLast("pdf", true) }
+        }
 
         @JavascriptInterface
-        fun pic() { h.post { exportLast("picture", true) } }
+        fun pic() {
+            h.post { exportLast("picture", true) }
+        }
 
         @JavascriptInterface
         fun save3dImage(dataUrl: String) {
@@ -676,14 +688,19 @@ class OverlayService : Service() {
         }
 
         @JavascriptInterface
-        fun share() { h.post { shareLast() } }
+        fun share() {
+            h.post { shareLast() }
+        }
 
         @JavascriptInterface
         fun openLast() {
-            h.post { lastUri?.let { Export.open(this@OverlayService, it, lastMime) } }
+            h.post {
+                lastUri?.let {
+                    Export.open(this@OverlayService, it, lastMime)
+                }
+            }
         }
 
-        // PDF button in bubble.html calls this function.
         @JavascriptInterface
         fun openPdf(uri: String) {
             h.post {
@@ -707,67 +724,67 @@ class OverlayService : Service() {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-private fun ensureBubble() {
-    if (bubble != null) return
+    private fun ensureBubble() {
+        if (bubble != null) return
 
-    val s = screen()
-    val w = min((340 * dp).toInt(), s.x - (24 * dp).toInt())
+        val s = screen()
+        val w = min((340 * dp).toInt(), s.x - (24 * dp).toInt())
 
-    bubbleW = w
-    lastH = (160 * dp).toInt()
-    webReady = false
+        bubbleW = w
+        lastH = (160 * dp).toInt()
+        webReady = false
 
-    val wv = WebView(this)
-    web = wv
+        val wv = WebView(this)
+        web = wv
 
-    bubble = FrameLayout(this).apply {
-        addView(wv, FrameLayout.LayoutParams(-1, -1))
-    }
+        bubble = FrameLayout(this).apply {
+            addView(wv, FrameLayout.LayoutParams(-1, -1))
+        }
 
-    bubbleLp = WindowManager.LayoutParams(
-        w,
-        lastH,
-        TYPE,
-        FL or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
-        PixelFormat.TRANSLUCENT
-    ).apply {
-        gravity = Gravity.TOP or Gravity.START
-        softInputMode =
-            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
-            WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
-    }
+        bubbleLp = WindowManager.LayoutParams(
+            w,
+            lastH,
+            TYPE,
+            FL or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            softInputMode =
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+        }
 
-    wv.setBackgroundColor(Color.TRANSPARENT)
-    wv.settings.javaScriptEnabled = true
-    wv.settings.domStorageEnabled = true
-    wv.addJavascriptInterface(Bridge(), "Android")
+        wv.setBackgroundColor(Color.TRANSPARENT)
+        wv.settings.javaScriptEnabled = true
+        wv.settings.domStorageEnabled = true
+        wv.addJavascriptInterface(Bridge(), "Android")
 
-    wv.webViewClient = object : WebViewClient() {
-        override fun onPageFinished(view: WebView?, url: String?) {
-            if (view !== web) return
+        wv.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, url: String?) {
+                if (view !== web) return
 
-            webReady = true
+                webReady = true
 
-            try {
-                wv.evaluateJavascript(
-                    "setup('${hex(ball.tint)}',${dark()})",
-                    null
-                )
+                try {
+                    wv.evaluateJavascript(
+                        "setup('${hex(ball.tint)}',${dark()})",
+                        null
+                    )
 
-                val commands = pending.toList()
-                pending.clear()
+                    val commands = pending.toList()
+                    pending.clear()
 
-                commands.forEach {
-                    wv.evaluateJavascript(it, null)
+                    commands.forEach {
+                        wv.evaluateJavascript(it, null)
+                    }
+                } catch (_: Exception) {
+                    webReady = false
                 }
-            } catch (_: Exception) {
-                webReady = false
             }
         }
-    }
 
-    wv.loadUrl("file:///android_asset/bubble.html")
-}
+        wv.loadUrl("file:///android_asset/bubble.html")
+    }
 
     private fun enableBubbleInput() {
         val lp = bubbleLp ?: return
@@ -1066,13 +1083,16 @@ private fun ensureBubble() {
                     error("Nemo did not return any study notes.")
                 }
 
-                // Neat formatted PDF (headings, bullets, tables, diagrams); the plain NemoPdf is the fallback.
                 val nice = try {
                     val data = JSONObject().put("doc", notes.optString("say", ""))
                     notes.optJSONObject("table")?.let { data.put("table", it) }
-                    if (notes.optString("svg").isNotBlank()) data.put("svg", notes.optString("svg"))
+                    if (notes.optString("svg").isNotBlank()) {
+                        data.put("svg", notes.optString("svg"))
+                    }
                     Export.pdf(this@OverlayService, topic, data)
-                } catch (_: Exception) { null }
+                } catch (_: Exception) {
+                    null
+                }
 
                 pdfUri = nice?.first?.toString() ?: NemoPdf.create(
                     this@OverlayService,
@@ -1157,7 +1177,10 @@ private fun ensureBubble() {
         val pendingMessage = store.getString("pending_message", null)
 
         if (pendingMessage != null) {
-            if (input.equals("cancel", true) || input.equals("cancel arattai", true)) {
+            if (
+                input.equals("cancel", true) ||
+                input.equals("cancel arattai", true)
+            ) {
                 store.edit().remove("pending_message").apply()
                 return "Arattai message cancelled."
             }
@@ -1182,7 +1205,10 @@ private fun ensureBubble() {
 
         val match = patterns.firstNotNullOfOrNull { it.find(input) }
         if (match == null) {
-            return if (input.contains("send", true) || input.contains("message", true)) {
+            return if (
+                input.contains("send", true) ||
+                input.contains("message", true)
+            ) {
                 "Try: Send a message to @username on Arattai: Your message"
             } else null
         }
@@ -1211,56 +1237,47 @@ private fun ensureBubble() {
 
         val trimmed = text.trim()
 
-        // Arattai opens the selected chat with the message prefilled for review.
         handleArattaiCommand(trimmed)?.let { message ->
             render(text, JSONObject().put("say", message).put("err", true))
             speak(message)
             return
         }
 
-        // Device navigation and interaction commands are handled locally, without an AI round trip.
         DeviceControl.handle(this, trimmed)?.let { message ->
             render(text, JSONObject().put("say", message))
             speak(message)
             return
         }
 
-        // Open installed apps directly for typed and recognized voice commands.
-        // Normal chat continues through the existing handlers below.
         AppLauncher.handleCommand(this, trimmed)?.let { message ->
             render(text, JSONObject().put("say", message))
             speak(message)
             return
         }
 
-        // PDF requests are handled inside the existing floating chat.
         if (isPdfRequest(trimmed)) {
             createPdfFromChat(trimmed)
             return
         }
 
-        // Topic tasks are saved locally and reminded even if the AI service is offline.
         TaskManager.handle(this, text)?.let { (show, say) ->
             render(text, JSONObject().put("say", show).put("err", true))
             speak(say)
             return
         }
 
-        // One-time class reminders created directly in Nemo chat.
         ChatClassReminders.handle(this, trimmed)?.let { message ->
             render(text, JSONObject().put("say", message).put("err", true))
             speak(message)
             return
         }
 
-        // Morning brief / class / Tiruppavai / festival reminders by voice.
         Reminders.command(this, text)?.let { (show, say) ->
             render(text, JSONObject().put("say", show).put("err", true))
             speak(say)
             return
         }
 
-        // Settings by voice (study/chill mode, call me, emojis, ...) and long-term memory.
         Cmd.handle(this, text)?.let { (show, say) ->
             render(text, JSONObject().put("say", show).put("err", true))
             speak(say)
@@ -1274,11 +1291,18 @@ private fun ensureBubble() {
         }
 
         if (ClassSchedule.wantsLogin(text)) {
-            render(text, JSONObject().put("say", "# 🔑 Vedantu login\n• Log in on the page that opens, then tap **Done**\n• After that just ask me about your classes 😎").put("err", true))
+            render(
+                text,
+                JSONObject().put(
+                    "say",
+                    "# 🔑 Vedantu login\n• Log in on the page that opens, then tap **Done**\n• After that just ask me about your classes 😎"
+                ).put("err", true)
+            )
             speak("Log in to Vedantu, then tap done.")
             ClassSchedule.openLogin(this)
             return
         }
+
         if (ClassSchedule.wants(text)) {
             if (busy) return
             askClasses(text)
@@ -1310,7 +1334,6 @@ private fun ensureBubble() {
         runAsk(text, null, null)
     }
 
-    /** "When is my next class?" : reads the Vedantu schedule page, then answers from it. */
     private fun askClasses(text: String) {
         busy = true
         setState(2)
@@ -1325,16 +1348,22 @@ private fun ensureBubble() {
                 else
                     "# 🔑 Please log in to Vedantu\n• I am opening the page, log in once and tap **Done**\n• Then ask me again 🙌"
                 render(text, JSONObject().put("say", m).put("err", true))
-                speak(if (res == null) "I could not load Vedantu." else "Please log in to Vedantu first.")
+                speak(
+                    if (res == null) "I could not load Vedantu."
+                    else "Please log in to Vedantu first."
+                )
                 if (res != null) ClassSchedule.openLogin(this)
                 return@load
             }
+
             Brain.classData = res.text
             Thread {
                 val o = Brain.ask(this@OverlayService, text)
                 Brain.classData = ""
                 if (!o.optBoolean("err", false)) {
-                    try { History.save(this@OverlayService, text, o) } catch (_: Exception) {}
+                    try {
+                        History.save(this@OverlayService, text, o)
+                    } catch (_: Exception) {}
                 }
                 h.post {
                     busy = false
@@ -1346,18 +1375,23 @@ private fun ensureBubble() {
         }
     }
 
-    /** "Latest CBSE notice", "NTA news": loads live headlines and official notices first, then answers from them. */
     private fun askNotices(text: String) {
         busy = true
         setState(2)
         render(text, JSONObject().put("thinking", true))
         Thread {
-            val data = try { Notices.fetch(text) } catch (e: Exception) { "" }
+            val data = try {
+                Notices.fetch(text)
+            } catch (e: Exception) {
+                ""
+            }
             Brain.noticeData = data
             val o = Brain.ask(this@OverlayService, text)
             Brain.noticeData = ""
             if (!o.optBoolean("err", false)) {
-                try { History.save(this@OverlayService, text, o) } catch (_: Exception) {}
+                try {
+                    History.save(this@OverlayService, text, o)
+                } catch (_: Exception) {}
             }
             h.post {
                 busy = false
@@ -1368,27 +1402,57 @@ private fun ensureBubble() {
         }.start()
     }
 
-    /** Opens a notification's full message (morning brief, Tiruppavai) in the Nemo bubble. */
     private fun showNotif(kind: String) {
         val raw = Cfg.p(this).getString("notif_$kind", null) ?: return
-        val o = try { JSONObject(raw) } catch (e: Exception) { return }
+        val o = try {
+            JSONObject(raw)
+        } catch (e: Exception) {
+            return
+        }
         val ans = o.optJSONObject("answer") ?: return
         render(o.optString("title", "Nemo"), ans)
     }
 
     private fun askPhoto(uri: Uri) {
-        if (busy) { toast("Please wait for the current answer to finish."); return }
+        if (busy) {
+            toast("Please wait for the current answer to finish.")
+            return
+        }
         try {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) { toast("I couldn't read that photo. Try another image."); return }
+            val bounds = BitmapFactory.Options().apply {
+                inJustDecodeBounds = true
+            }
+            contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, bounds)
+            }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                toast("I couldn't read that photo. Try another image.")
+                return
+            }
             var sample = 1
-            while (bounds.outWidth / sample > 1800 || bounds.outHeight / sample > 1800) sample *= 2
-            val options = BitmapFactory.Options().apply { inSampleSize = sample }
-            val bitmap = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
-            if (bitmap == null) { toast("I couldn't read that photo. Try another image."); return }
-            runAsk("Please analyse this uploaded photo. Read any question or text, explain the diagram if present, and help me solve it step by step.", bitmap, null)
-        } catch (_: Exception) { toast("I couldn't open that photo. Please select it again.") }
+            while (
+                bounds.outWidth / sample > 1800 ||
+                bounds.outHeight / sample > 1800
+            ) sample *= 2
+
+            val options = BitmapFactory.Options().apply {
+                inSampleSize = sample
+            }
+            val bitmap = contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, options)
+            }
+            if (bitmap == null) {
+                toast("I couldn't read that photo. Try another image.")
+                return
+            }
+            runAsk(
+                "Please analyse this uploaded photo. Read any question or text, explain the diagram if present, and help me solve it step by step.",
+                bitmap,
+                null
+            )
+        } catch (_: Exception) {
+            toast("I couldn't open that photo. Please select it again.")
+        }
     }
 
     private fun runAsk(text: String, img: Bitmap?, scr: String?) {
@@ -1415,7 +1479,6 @@ private fun ensureBubble() {
         }.start()
     }
 
-    /** Reads the screen (text + screenshot) through the accessibility service, then asks. Only when you ask. */
     private fun askScreen(text: String) {
         if (busy) return
 
@@ -1438,7 +1501,7 @@ private fun ensureBubble() {
         setState(2)
         closeMenu()
         hideBubble()
-        ball.visibility = View.INVISIBLE   // so the ball is not in the screenshot
+        ball.visibility = View.INVISIBLE
 
         h.postDelayed({
             val scr = a.screenText()
@@ -1452,7 +1515,10 @@ private fun ensureBubble() {
                         render(
                             text,
                             JSONObject()
-                                .put("say", "# 😕 I could not see the screen\n• Vats, try once more, or check that Nemo is switched on in Accessibility")
+                                .put(
+                                    "say",
+                                    "# 😕 I could not see the screen\n• Vats, try once more, or check that Nemo is switched on in Accessibility"
+                                )
                                 .put("err", true)
                         )
                     } else {
@@ -1463,9 +1529,12 @@ private fun ensureBubble() {
         }, 500)
     }
 
-    /** After an answer: make the PDF / picture you chose, or save a painted picture to the gallery. */
     private fun afterAnswer(o: JSONObject) {
-        if (o.optBoolean("err", false) || o.has("thinking") || o.optBoolean("chat", false)) return
+        if (
+            o.optBoolean("err", false) ||
+            o.has("thinking") ||
+            o.optBoolean("chat", false)
+        ) return
 
         if (o.has("image")) {
             val path = o.optString("imgPath")
@@ -1473,8 +1542,12 @@ private fun ensureBubble() {
             Thread {
                 val r = Export.keepImage(this, path, mime)
                 h.post {
-                    if (r != null) { lastUri = r.first; lastMime = r.second }
-                    else toast("Could not save the picture (needs Android 10+)")
+                    if (r != null) {
+                        lastUri = r.first
+                        lastMime = r.second
+                    } else {
+                        toast("Could not save the picture (needs Android 10+)")
+                    }
                 }
             }.start()
             return
@@ -1484,9 +1557,14 @@ private fun ensureBubble() {
 
         val fmt = Cfg.get(this, "format")
         if (fmt == "chat") return
-        if (o.optString("say").length < 80 && !o.has("table") && !o.has("svg")) return
+        if (o.optString("say").length < 80 &&
+            !o.has("table") && !o.has("svg")
+        ) return
 
-        exportLast(if (fmt == "picture") "picture" else "pdf", true)
+        exportLast(
+            if (fmt == "picture") "picture" else "pdf",
+            true
+        )
     }
 
     private fun save3dPicture(dataUrl: String) {
@@ -1502,23 +1580,34 @@ private fun ensureBubble() {
             }
             val bytes = Base64.decode(encoded, Base64.DEFAULT)
             val values = ContentValues().apply {
-                put(MediaStore.Images.Media.DISPLAY_NAME, "Nemo_3D_${System.currentTimeMillis()}.png")
+                put(
+                    MediaStore.Images.Media.DISPLAY_NAME,
+                    "Nemo_3D_${System.currentTimeMillis()}.png"
+                )
                 put(MediaStore.Images.Media.MIME_TYPE, "image/png")
                 put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Nemo")
                 put(MediaStore.Images.Media.IS_PENDING, 1)
             }
-            val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+            val uri = contentResolver.insert(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                values
+            )
             if (uri == null) {
                 toast("Could not save the 3D picture")
                 return
             }
-            val written = contentResolver.openOutputStream(uri)?.use { it.write(bytes); true } ?: false
+            val written = contentResolver.openOutputStream(uri)?.use {
+                it.write(bytes)
+                true
+            } ?: false
             if (!written) {
                 contentResolver.delete(uri, null, null)
                 toast("Could not save the 3D picture")
                 return
             }
-            val done = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
+            val done = ContentValues().apply {
+                put(MediaStore.Images.Media.IS_PENDING, 0)
+            }
             contentResolver.update(uri, done, null, null)
             lastUri = uri
             lastMime = "image/png"
@@ -1531,12 +1620,18 @@ private fun ensureBubble() {
     private fun exportLast(kind: String, open: Boolean) {
         val o = lastO ?: return
         val q = lastQ
-        toast(if (kind == "pdf") "Making your PDF... 📄" else "Making your picture... 🖼️")
+        toast(
+            if (kind == "pdf") "Making your PDF... 📄"
+            else "Making your picture... 🖼️"
+        )
 
         Thread {
             val r = try {
-                if (kind == "pdf") Export.pdf(this, q, o) else Export.png(this, q, o)
-            } catch (_: Exception) { null }
+                if (kind == "pdf") Export.pdf(this, q, o)
+                else Export.png(this, q, o)
+            } catch (_: Exception) {
+                null
+            }
 
             h.post {
                 if (r == null) {
@@ -1545,7 +1640,10 @@ private fun ensureBubble() {
                 }
                 lastUri = r.first
                 lastMime = r.second
-                toast(if (kind == "pdf") "Saved in Downloads/Nemo 📄" else "Saved in Pictures/Nemo 🖼️")
+                toast(
+                    if (kind == "pdf") "Saved in Downloads/Nemo 📄"
+                    else "Saved in Pictures/Nemo 🖼️"
+                )
                 if (open) Export.open(this, r.first, r.second)
             }
         }.start()
@@ -1553,22 +1651,81 @@ private fun ensureBubble() {
 
     private fun shareLast() {
         val u = lastUri
-        if (u == null) { toast("Make the PDF or picture first, vats"); return }
+        if (u == null) {
+            toast("Make the PDF or picture first, vats")
+            return
+        }
         Export.share(this, u, lastMime)
     }
 
-    // ---------- voice out ----------
+    // ---------- Nemo natural voice ----------
 
-    private fun vlang() =
-        Cfg.get(this, "lang").let {
-            if (it == "tanglish") "en-IN" else it
+    private fun vlang(): String {
+        return when (Cfg.get(this, "lang")) {
+            "tanglish", "en", "en-IN" -> "en-IN"
+            "ta", "ta-IN" -> "ta-IN"
+            "hi", "hi-IN" -> "hi-IN"
+            else -> "en-IN"
+        }
+    }
+
+    private fun configureNemoVoice() {
+        val engine = tts ?: return
+        if (!ttsReady) return
+
+        val requestedLocale = Locale.forLanguageTag(vlang())
+        val languageResult = engine.setLanguage(requestedLocale)
+
+        val actualLocale =
+            if (
+                languageResult == TextToSpeech.LANG_MISSING_DATA ||
+                languageResult == TextToSpeech.LANG_NOT_SUPPORTED
+            ) {
+                Locale.forLanguageTag("en-IN")
+            } else {
+                requestedLocale
+            }
+
+        if (actualLocale != requestedLocale) {
+            engine.setLanguage(actualLocale)
         }
 
+        try {
+            val voices = engine.voices ?: emptySet()
+
+            val maleNamePattern =
+                Regex("(^|[_#-])male([_#-]|$)", RegexOption.IGNORE_CASE)
+
+            val matchingVoice = voices.firstOrNull { voice ->
+                voice.locale.language == actualLocale.language &&
+                voice.locale.country == actualLocale.country &&
+                maleNamePattern.containsMatchIn(voice.name) &&
+                !voice.name.contains("female", ignoreCase = true)
+            }
+
+            if (matchingVoice != null) {
+                engine.voice = matchingVoice
+            } else {
+                engine.language = actualLocale
+            }
+        } catch (_: Exception) {
+            engine.language = actualLocale
+        }
+
+        engine.setPitch(0.88f)
+
+        val speed = Cfg.get(this, "vspeed")
+            .toFloatOrNull()
+            ?.coerceIn(0.75f, 1.15f) ?: 0.95f
+
+        engine.setSpeechRate(speed)
+    }
+
     private fun initTts() {
-        tts = TextToSpeech(this) { st ->
-            if (st == TextToSpeech.SUCCESS) {
+        tts = TextToSpeech(this) { status ->
+            if (status == TextToSpeech.SUCCESS) {
                 ttsReady = true
-                tts?.language = Locale.forLanguageTag(vlang())
+                configureNemoVoice()
 
                 tts?.setOnUtteranceProgressListener(
                     object : UtteranceProgressListener() {
@@ -1598,17 +1755,28 @@ private fun ensureBubble() {
                         }
                     }
                 )
+            } else {
+                ttsReady = false
             }
         }
     }
 
     private fun speak(t: String) {
-        if (!ttsReady || t.isBlank() || Cfg.get(this, "sound") != "on") return
+        if (
+            !ttsReady ||
+            t.isBlank() ||
+            Cfg.get(this, "sound") != "on"
+        ) return
 
-        tts?.language = Locale.forLanguageTag(vlang())
-        tts?.setSpeechRate(Cfg.get(this, "vspeed").toFloatOrNull() ?: 1f)
+        configureNemoVoice()
+
+        val clean = nk(t)
+            .replace(Regex("[*#_`•]"), "")
+            .replace(Export.EMOJI, "")
+            .take(700)
+
         tts?.speak(
-            nk(t).replace(Regex("[*#_`•]"), "").replace(Export.EMOJI, "").take(700),
+            clean,
             TextToSpeech.QUEUE_FLUSH,
             null,
             "nemo"
@@ -1673,7 +1841,9 @@ private fun ensureBubble() {
                 " · ends " +
                 java.text.SimpleDateFormat(
                     "h:mm a", Locale.ENGLISH
-                ).format(java.util.Date(System.currentTimeMillis() + ms))
+                ).format(
+                    java.util.Date(System.currentTimeMillis() + ms)
+                )
         )
 
         speak("Timer set for " + TimerParse.pretty(ms) + ", vats")
@@ -1860,12 +2030,21 @@ private fun ensureBubble() {
         }, ms)
     }
 
-    /** Wake-word reply: playful in chill mode, short and focused in study mode. */
     private fun greet(): String {
         val l = if (Cfg.get(this, "mode") == "study")
-            listOf("Ready vats! Let's focus.", "Yes vats, go ahead.", "I'm with you vats, ask away!")
+            listOf(
+                "Ready vats! Let's focus.",
+                "Yes vats, go ahead.",
+                "I'm with you vats, ask away!"
+            )
         else
-            listOf("Heyyy vats! What's up?", "Yo! Nemo here, tell me boss!", "Haan vats, I'm all ears!", "Ayyy, you called? Say it vats!", "Reporting for fun duty, vats!")
+            listOf(
+                "Heyyy vats! What's up?",
+                "Yo! Nemo here, tell me boss!",
+                "Haan vats, I'm all ears!",
+                "Ayyy, you called? Say it vats!",
+                "Reporting for fun duty, vats!"
+            )
         return l.random()
     }
 
@@ -1901,6 +2080,3 @@ private fun ensureBubble() {
         }
     }
 }
-
-
-
