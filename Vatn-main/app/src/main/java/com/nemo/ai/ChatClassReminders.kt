@@ -33,11 +33,18 @@ object ChatClassReminders {
     private const val PENDING_TEXT = "pending_ampm_text"
     private const val PENDING_TIME = "pending_ampm_timestamp"
 
+    private const val PENDING_APP_TEXT = "pending_app_text"
+    private const val PENDING_APP_TIME = "pending_app_timestamp"
+
     private const val PENDING_TIMEOUT = 30 * 60 * 1000L
 
     private val timePattern = Regex(
         """(?<!\d)(2[0-3]|1[0-9]|0?[0-9])(?:(?:\s*:\s*|\s+)([0-5][0-9]))?\s*(AM|PM)?\b""",
         RegexOption.IGNORE_CASE
+    )
+
+    private val platformPattern = Regex(
+        """(?i)\b(Google\s*Meet|Meet|Zoom|Arattai)\b"""
     )
 
     fun handle(context: Context, message: String): String? {
@@ -48,6 +55,46 @@ object ChatClassReminders {
             PREFS,
             Context.MODE_PRIVATE
         )
+
+        // Handle a previously requested app/platform.
+        val pendingApp = prefs.getString(PENDING_APP_TEXT, null)
+        val pendingAppTime = prefs.getLong(PENDING_APP_TIME, 0L)
+
+        if (pendingApp != null) {
+            if (System.currentTimeMillis() - pendingAppTime > PENDING_TIMEOUT) {
+                clearPendingApp(prefs)
+            } else {
+                val answer = text.lowercase(Locale.ROOT)
+                    .replace(".", "")
+                    .trim()
+
+                if (answer in listOf("cancel", "stop", "no")) {
+                    clearPendingApp(prefs)
+                    return "Okay, I've cancelled that class reminder request."
+                }
+
+                val selectedPlatform = platformPattern.find(text)
+
+                if (selectedPlatform != null) {
+                    clearPendingApp(prefs)
+
+                    return handle(
+                        context,
+                        "$pendingApp on ${selectedPlatform.value}"
+                    )
+                }
+
+                if (!Regex(
+                        """\bclass\b""",
+                        RegexOption.IGNORE_CASE
+                    ).containsMatchIn(text)
+                ) {
+                    return "Which app should I use for your class: Google Meet, Zoom or Arattai?"
+                }
+
+                clearPendingApp(prefs)
+            }
+        }
 
         // Handle an earlier AM/PM question.
         val pending = prefs.getString(PENDING_TEXT, null)
@@ -85,7 +132,6 @@ object ChatClassReminders {
                     return handle(context, updated)
                 }
 
-                // A new class request replaces the old pending request.
                 if (!Regex(
                         """\bclass\b""",
                         RegexOption.IGNORE_CASE
@@ -147,7 +193,7 @@ object ChatClassReminders {
             return "Please include the class time, for example: Maths class at 10:25 AM tomorrow."
         }
 
-        // Ask AM/PM instead of guessing for ambiguous 12-hour times.
+        // Ask AM/PM instead of guessing.
         if (
             timeMatch.meridiem.isBlank() &&
             timeMatch.hour in 1..12
@@ -260,17 +306,22 @@ object ChatClassReminders {
             .replace(Regex("""\s+"""), " ")
             .trim()
 
-        // Extract and validate an optional class link.
+        // Accept full links and common meeting links without https://.
         val linkMatch = Regex(
-            """https?://[^\s,]+""",
-            RegexOption.IGNORE_CASE
+            """(?i)(?:(?:https?://)?(?:meet\.google\.com|zoom\.us|[\w.-]+\.[a-z]{2,})(?:/[^\s,]*)?)"""
         ).find(text)
 
-        val link = linkMatch?.value
-            ?.trimEnd('.', ')', ']')
+        var link = linkMatch?.value
+            ?.trimEnd('.', ')', ']', ',')
             ?: ""
 
         if (link.isNotBlank()) {
+            if (!link.startsWith("http://", true) &&
+                !link.startsWith("https://", true)
+            ) {
+                link = "https://$link"
+            }
+
             val uri = Uri.parse(link)
 
             if (
@@ -281,13 +332,8 @@ object ChatClassReminders {
             }
         }
 
-        /*
-         * Recognise app names anywhere in the request.
-         * The word "on" is optional.
-         */
-        val platformMatch = Regex(
-            """(?i)\b(Google\s*Meet|Meet|Zoom|Arattai)\b"""
-        ).find(text)
+        // Recognise app names anywhere in the request.
+        val platformMatch = platformPattern.find(text)
 
         val platform = when (
             platformMatch?.groupValues?.get(1)?.lowercase(Locale.ROOT)
@@ -295,7 +341,17 @@ object ChatClassReminders {
             "google meet", "meet" -> "Google Meet"
             "zoom" -> "Zoom"
             "arattai" -> "Arattai"
-            else -> "Online"
+            else -> ""
+        }
+
+        // No link and no app name: ask instead of assuming online.
+        if (link.isBlank() && platform.isBlank()) {
+            prefs.edit()
+                .putString(PENDING_APP_TEXT, text)
+                .putLong(PENDING_APP_TIME, System.currentTimeMillis())
+                .apply()
+
+            return "Which app is your class on: Google Meet, Zoom or Arattai?"
         }
 
         val id = UUID.randomUUID().hashCode()
@@ -381,7 +437,7 @@ object ChatClassReminders {
         return "Class reminder saved! 🎓\n" +
             "$className\n" +
             "Time: $formattedTime ($dateDescription)\n" +
-            "Platform: $platform\n\n" +
+            "Platform: ${if (platform.isBlank()) "Meeting link" else platform}\n\n" +
             "I'll notify you 15 minutes before the class and again when it starts."
     }
 
@@ -389,6 +445,13 @@ object ChatClassReminders {
         prefs.edit()
             .remove(PENDING_TEXT)
             .remove(PENDING_TIME)
+            .apply()
+    }
+
+    private fun clearPendingApp(prefs: SharedPreferences) {
+        prefs.edit()
+            .remove(PENDING_APP_TEXT)
+            .remove(PENDING_APP_TIME)
             .apply()
     }
 
@@ -496,7 +559,7 @@ object ChatClassReminders {
         context: Context,
         platform: String,
         link: String
-    ): Pair<Intent, Boolean> {
+    ): Pair<Intent?, Boolean> {
 
         // A supplied meeting link always takes priority.
         if (link.isNotBlank()) {
@@ -509,19 +572,16 @@ object ChatClassReminders {
 
         val packages = when {
             platform.equals("Google Meet", true) -> listOf(
-                "com.google.android.apps.tachyon",
-                "com.google.android.apps.meetings"
+                "com.google.android.apps.meetings",
+                "com.google.android.apps.tachyon"
             )
 
             platform.equals("Zoom", true) -> listOf(
                 "us.zoom.videomeetings"
             )
 
-            /*
-             * Arattai package IDs can vary by app release.
-             * Try the commonly used package first.
-             */
             platform.equals("Arattai", true) -> listOf(
+                "com.zoho.arattai",
                 "com.arattai"
             )
 
@@ -529,29 +589,25 @@ object ChatClassReminders {
         }
 
         for (packageName in packages) {
-            val launchIntent =
-                context.packageManager.getLaunchIntentForPackage(
-                    packageName
-                )
+            try {
+                val launchIntent =
+                    context.packageManager.getLaunchIntentForPackage(
+                        packageName
+                    )
 
-            if (launchIntent != null) {
-                launchIntent.addFlags(
-                    Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_CLEAR_TOP
-                )
+                if (launchIntent != null) {
+                    launchIntent.addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    )
 
-                return Pair(launchIntent, true)
-            }
+                    return Pair(launchIntent, true)
+                }
+            } catch (_: Exception) {}
         }
 
-        // If the requested app is unavailable, open Nemo.
-        return Pair(
-            Intent(context, MainActivity::class.java).addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP
-            ),
-            false
-        )
+        // Do not silently open another app.
+        return Pair(null, false)
     }
 
     internal fun deliver(
@@ -603,13 +659,15 @@ object ChatClassReminders {
             link
         )
 
-        val contentIntent = PendingIntent.getActivity(
-            context,
-            id + if (stage == STAGE_BEFORE) 100000 else 200000,
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or
-                PendingIntent.FLAG_IMMUTABLE
-        )
+        val contentIntent = openIntent?.let {
+            PendingIntent.getActivity(
+                context,
+                id + if (stage == STAGE_BEFORE) 100000 else 200000,
+                it,
+                PendingIntent.FLAG_UPDATE_CURRENT or
+                    PendingIntent.FLAG_IMMUTABLE
+            )
+        }
 
         val notification = if (stage == STAGE_BEFORE) {
             builder
@@ -627,16 +685,13 @@ object ChatClassReminders {
                 .setContentText(
                     when {
                         link.isNotBlank() ->
-                            "Tap to open your $platform class."
+                            "Tap to open your class link."
 
                         appAvailable ->
                             "Tap to open $platform."
 
-                        platform != "Online" ->
-                            "$platform could not be opened. Tap to open Nemo."
-
                         else ->
-                            "Tap to open Nemo."
+                            "$platform isn't installed or couldn't be opened. Open it manually."
                     }
                 )
                 .setContentIntent(contentIntent)
