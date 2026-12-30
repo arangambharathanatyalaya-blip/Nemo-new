@@ -307,7 +307,7 @@ class OverlayService : Service() {
         js("setup('${hex(ball.tint)}',${dark()})")
 
         if (ttsReady) {
-            configureNemoVoice()
+            tts?.language = Locale.forLanguageTag(vlang())
         }
 
         val v = Cfg.get(this, "voice")
@@ -622,17 +622,32 @@ class OverlayService : Service() {
             4 -> launchQuick("formula")
             5 -> ask("Latest NTA and JEE news, then today's top current affairs and sports headlines")
             6 -> askScreen("Read my screen and help me with what is on it")
-            7 -> startActivity(
-                Intent(this, PhotoPickerActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
+            7 -> openPhotoPicker("choose")
             else -> launchQuick("more")
+        }
+    }
+
+    // Opens the photo activity in camera, gallery, or chooser mode.
+    private fun openPhotoPicker(source: String) {
+        try {
+            startActivity(
+                Intent(
+                    this@OverlayService,
+                    PhotoPickerActivity::class.java
+                ).apply {
+                    putExtra("source", source)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            )
+        } catch (_: Exception) {
+            toast("Couldn't open the photo picker. Please try again.")
         }
     }
 
     // ---------- chat bridge ----------
 
     private inner class Bridge {
+
         @JavascriptInterface
         fun resize(px: Int) = h.post {
             if (!fullBubble) {
@@ -672,6 +687,22 @@ class OverlayService : Service() {
             h.post { hideBubble() }
         }
 
+        // Camera button in bubble.html.
+        @JavascriptInterface
+        fun camera() {
+            h.post {
+                openPhotoPicker("camera")
+            }
+        }
+
+        // Gallery button in bubble.html.
+        @JavascriptInterface
+        fun gallery() {
+            h.post {
+                openPhotoPicker("gallery")
+            }
+        }
+
         @JavascriptInterface
         fun pdf() {
             h.post { exportLast("pdf", true) }
@@ -707,7 +738,7 @@ class OverlayService : Service() {
                 try {
                     val intent = Intent(Intent.ACTION_VIEW).apply {
                         setDataAndType(
-                            android.net.Uri.parse(uri),
+                            Uri.parse(uri),
                             "application/pdf"
                         )
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -1418,33 +1449,42 @@ class OverlayService : Service() {
             toast("Please wait for the current answer to finish.")
             return
         }
+
         try {
             val bounds = BitmapFactory.Options().apply {
                 inJustDecodeBounds = true
             }
+
             contentResolver.openInputStream(uri)?.use {
                 BitmapFactory.decodeStream(it, null, bounds)
             }
+
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
                 toast("I couldn't read that photo. Try another image.")
                 return
             }
+
             var sample = 1
             while (
                 bounds.outWidth / sample > 1800 ||
                 bounds.outHeight / sample > 1800
-            ) sample *= 2
+            ) {
+                sample *= 2
+            }
 
             val options = BitmapFactory.Options().apply {
                 inSampleSize = sample
             }
+
             val bitmap = contentResolver.openInputStream(uri)?.use {
                 BitmapFactory.decodeStream(it, null, options)
             }
+
             if (bitmap == null) {
                 toast("I couldn't read that photo. Try another image.")
                 return
             }
+
             runAsk(
                 "Please analyse this uploaded photo. Read any question or text, explain the diagram if present, and help me solve it step by step.",
                 bitmap,
@@ -1557,14 +1597,13 @@ class OverlayService : Service() {
 
         val fmt = Cfg.get(this, "format")
         if (fmt == "chat") return
-        if (o.optString("say").length < 80 &&
-            !o.has("table") && !o.has("svg")
+        if (
+            o.optString("say").length < 80 &&
+            !o.has("table") &&
+            !o.has("svg")
         ) return
 
-        exportLast(
-            if (fmt == "picture") "picture" else "pdf",
-            true
-        )
+        exportLast(if (fmt == "picture") "picture" else "pdf", true)
     }
 
     private fun save3dPicture(dataUrl: String) {
@@ -1572,12 +1611,14 @@ class OverlayService : Service() {
             toast("Saving 3D pictures requires Android 10 or newer")
             return
         }
+
         try {
             val encoded = dataUrl.substringAfter("base64,", "")
             if (encoded.isBlank()) {
                 toast("Could not read the 3D picture")
                 return
             }
+
             val bytes = Base64.decode(encoded, Base64.DEFAULT)
             val values = ContentValues().apply {
                 put(
@@ -1588,27 +1629,33 @@ class OverlayService : Service() {
                 put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Nemo")
                 put(MediaStore.Images.Media.IS_PENDING, 1)
             }
+
             val uri = contentResolver.insert(
                 MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
                 values
             )
+
             if (uri == null) {
                 toast("Could not save the 3D picture")
                 return
             }
+
             val written = contentResolver.openOutputStream(uri)?.use {
                 it.write(bytes)
                 true
             } ?: false
+
             if (!written) {
                 contentResolver.delete(uri, null, null)
                 toast("Could not save the 3D picture")
                 return
             }
+
             val done = ContentValues().apply {
                 put(MediaStore.Images.Media.IS_PENDING, 0)
             }
             contentResolver.update(uri, done, null, null)
+
             lastUri = uri
             lastMime = "image/png"
             toast("3D model and annotations saved in Pictures/Nemo 🖼️")
@@ -1638,12 +1685,15 @@ class OverlayService : Service() {
                     toast("Could not save the file, vats (needs Android 10+)")
                     return@post
                 }
+
                 lastUri = r.first
                 lastMime = r.second
+
                 toast(
                     if (kind == "pdf") "Saved in Downloads/Nemo 📄"
                     else "Saved in Pictures/Nemo 🖼️"
                 )
+
                 if (open) Export.open(this, r.first, r.second)
             }
         }.start()
@@ -1658,74 +1708,18 @@ class OverlayService : Service() {
         Export.share(this, u, lastMime)
     }
 
-    // ---------- Nemo natural voice ----------
+    // ---------- voice out ----------
 
-    private fun vlang(): String {
-        return when (Cfg.get(this, "lang")) {
-            "tanglish", "en", "en-IN" -> "en-IN"
-            "ta", "ta-IN" -> "ta-IN"
-            "hi", "hi-IN" -> "hi-IN"
-            else -> "en-IN"
+    private fun vlang() =
+        Cfg.get(this, "lang").let {
+            if (it == "tanglish") "en-IN" else it
         }
-    }
-
-    private fun configureNemoVoice() {
-        val engine = tts ?: return
-        if (!ttsReady) return
-
-        val requestedLocale = Locale.forLanguageTag(vlang())
-        val languageResult = engine.setLanguage(requestedLocale)
-
-        val actualLocale =
-            if (
-                languageResult == TextToSpeech.LANG_MISSING_DATA ||
-                languageResult == TextToSpeech.LANG_NOT_SUPPORTED
-            ) {
-                Locale.forLanguageTag("en-IN")
-            } else {
-                requestedLocale
-            }
-
-        if (actualLocale != requestedLocale) {
-            engine.setLanguage(actualLocale)
-        }
-
-        try {
-            val voices = engine.voices ?: emptySet()
-
-            val maleNamePattern =
-                Regex("(^|[_#-])male([_#-]|$)", RegexOption.IGNORE_CASE)
-
-            val matchingVoice = voices.firstOrNull { voice ->
-                voice.locale.language == actualLocale.language &&
-                voice.locale.country == actualLocale.country &&
-                maleNamePattern.containsMatchIn(voice.name) &&
-                !voice.name.contains("female", ignoreCase = true)
-            }
-
-            if (matchingVoice != null) {
-                engine.voice = matchingVoice
-            } else {
-                engine.language = actualLocale
-            }
-        } catch (_: Exception) {
-            engine.language = actualLocale
-        }
-
-        engine.setPitch(0.88f)
-
-        val speed = Cfg.get(this, "vspeed")
-            .toFloatOrNull()
-            ?.coerceIn(0.75f, 1.15f) ?: 0.95f
-
-        engine.setSpeechRate(speed)
-    }
 
     private fun initTts() {
-        tts = TextToSpeech(this) { status ->
-            if (status == TextToSpeech.SUCCESS) {
+        tts = TextToSpeech(this) { st ->
+            if (st == TextToSpeech.SUCCESS) {
                 ttsReady = true
-                configureNemoVoice()
+                tts?.language = Locale.forLanguageTag(vlang())
 
                 tts?.setOnUtteranceProgressListener(
                     object : UtteranceProgressListener() {
@@ -1755,28 +1749,20 @@ class OverlayService : Service() {
                         }
                     }
                 )
-            } else {
-                ttsReady = false
             }
         }
     }
 
     private fun speak(t: String) {
-        if (
-            !ttsReady ||
-            t.isBlank() ||
-            Cfg.get(this, "sound") != "on"
-        ) return
+        if (!ttsReady || t.isBlank() || Cfg.get(this, "sound") != "on") return
 
-        configureNemoVoice()
-
-        val clean = nk(t)
-            .replace(Regex("[*#_`•]"), "")
-            .replace(Export.EMOJI, "")
-            .take(700)
-
+        tts?.language = Locale.forLanguageTag(vlang())
+        tts?.setSpeechRate(Cfg.get(this, "vspeed").toFloatOrNull() ?: 1f)
         tts?.speak(
-            clean,
+            nk(t)
+                .replace(Regex("[*#_`•]"), "")
+                .replace(Export.EMOJI, "")
+                .take(700),
             TextToSpeech.QUEUE_FLUSH,
             null,
             "nemo"
