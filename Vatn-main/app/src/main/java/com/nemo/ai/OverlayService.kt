@@ -58,7 +58,11 @@ class OverlayService : Service() {
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+
     private var rec: SpeechRecognizer? = null
+    private var dictationRec: SpeechRecognizer? = null
+    private var dictating = false
+
     private var listening = false
     private var paused = false
     private var awake = false
@@ -136,7 +140,10 @@ class OverlayService : Service() {
 
         prefs.registerOnSharedPreferenceChangeListener(prefL)
         initTts()
-        try { Reminders.rearm(this) } catch (_: Exception) {}
+
+        try {
+            Reminders.rearm(this)
+        } catch (_: Exception) {}
 
         lastVoice = Cfg.get(this, "voice")
 
@@ -173,6 +180,7 @@ class OverlayService : Service() {
                 if (::ball.isInitialized) askPhoto(Uri.parse(value))
             }
         }
+
         return START_STICKY
     }
 
@@ -187,7 +195,20 @@ class OverlayService : Service() {
         hideBubble()
         timer?.stop()
         muteBeep(false)
-        rec?.destroy()
+
+        try {
+            rec?.destroy()
+        } catch (_: Exception) {}
+
+        rec = null
+
+        try {
+            dictationRec?.destroy()
+        } catch (_: Exception) {}
+
+        dictationRec = null
+        dictating = false
+
         tts?.shutdown()
         web?.destroy()
 
@@ -331,7 +352,7 @@ class OverlayService : Service() {
             }
         }
 
-        if (listening) {
+        if (listening && !dictating) {
             rec?.cancel()
             again(400L)
         }
@@ -627,7 +648,8 @@ class OverlayService : Service() {
         }
     }
 
-    // Opens the photo activity in camera, gallery, or chooser mode.
+    // ---------- photo picker ----------
+
     private fun openPhotoPicker(source: String) {
         try {
             startActivity(
@@ -687,7 +709,6 @@ class OverlayService : Service() {
             h.post { hideBubble() }
         }
 
-        // Camera button in bubble.html.
         @JavascriptInterface
         fun camera() {
             h.post {
@@ -695,11 +716,18 @@ class OverlayService : Service() {
             }
         }
 
-        // Gallery button in bubble.html.
         @JavascriptInterface
         fun gallery() {
             h.post {
                 openPhotoPicker("gallery")
+            }
+        }
+
+        // Voice typing button in bubble.html.
+        @JavascriptInterface
+        fun dictate() {
+            h.post {
+                startDictation()
             }
         }
 
@@ -1444,6 +1472,8 @@ class OverlayService : Service() {
         render(o.optString("title", "Nemo"), ans)
     }
 
+    // ---------- photo analysis ----------
+
     private fun askPhoto(uri: Uri) {
         if (busy) {
             toast("Please wait for the current answer to finish.")
@@ -1606,6 +1636,8 @@ class OverlayService : Service() {
         exportLast(if (fmt == "picture") "picture" else "pdf", true)
     }
 
+    // ---------- 3D picture saving ----------
+
     private fun save3dPicture(dataUrl: String) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             toast("Saving 3D pictures requires Android 10 or newer")
@@ -1706,6 +1738,141 @@ class OverlayService : Service() {
             return
         }
         Export.share(this, u, lastMime)
+    }
+
+    // ---------- voice typing inside chat ----------
+
+    private fun startDictation() {
+        if (dictating || busy) return
+
+        if (
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            toast("Please allow microphone permission in Nemo.")
+            return
+        }
+
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            toast("Speech recognition is not available.")
+            return
+        }
+
+        try {
+            tts?.stop()
+
+            // Pause the wake-word recogniser during chat dictation.
+            rec?.cancel()
+
+            dictating = true
+            setState(1)
+
+            try {
+                dictationRec?.destroy()
+            } catch (_: Exception) {}
+
+            dictationRec = SpeechRecognizer.createSpeechRecognizer(this)
+
+            dictationRec?.setRecognitionListener(
+                object : RecognitionListener {
+
+                    override fun onReadyForSpeech(params: Bundle?) {}
+
+                    override fun onBeginningOfSpeech() {}
+
+                    override fun onRmsChanged(rmsdB: Float) {}
+
+                    override fun onBufferReceived(buffer: ByteArray?) {}
+
+                    override fun onEndOfSpeech() {}
+
+                    override fun onPartialResults(
+                        partialResults: Bundle?
+                    ) {}
+
+                    override fun onEvent(
+                        eventType: Int,
+                        params: Bundle?
+                    ) {}
+
+                    override fun onError(error: Int) {
+                        h.post {
+                            finishDictation()
+
+                            if (
+                                error != SpeechRecognizer.ERROR_CLIENT &&
+                                error != SpeechRecognizer.ERROR_RECOGNIZER_BUSY
+                            ) {
+                                toast("I couldn't recognise that. Please try again.")
+                            }
+                        }
+                    }
+
+                    override fun onResults(results: Bundle?) {
+                        h.post {
+                            val words = results?.getStringArrayList(
+                                SpeechRecognizer.RESULTS_RECOGNITION
+                            )?.firstOrNull()?.trim().orEmpty()
+
+                            finishDictation()
+
+                            if (words.isNotBlank()) {
+                                js(
+                                    "window.insertDictation(" +
+                                        JSONObject.quote(words) +
+                                        ")"
+                                )
+                            } else {
+                                toast("I didn't hear anything. Try again.")
+                            }
+                        }
+                    }
+                }
+            )
+
+            val intent = Intent(
+                RecognizerIntent.ACTION_RECOGNIZE_SPEECH
+            ).apply {
+                putExtra(
+                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                )
+                putExtra(
+                    RecognizerIntent.EXTRA_LANGUAGE,
+                    vlang()
+                )
+                putExtra(
+                    RecognizerIntent.EXTRA_PARTIAL_RESULTS,
+                    false
+                )
+                putExtra(
+                    RecognizerIntent.EXTRA_MAX_RESULTS,
+                    1
+                )
+            }
+
+            dictationRec?.startListening(intent)
+
+        } catch (_: Exception) {
+            finishDictation()
+            toast("Couldn't start voice typing. Please try again.")
+        }
+    }
+
+    private fun finishDictation() {
+        dictating = false
+
+        try {
+            dictationRec?.destroy()
+        } catch (_: Exception) {}
+
+        dictationRec = null
+
+        setState(if (awake) 1 else 0)
+
+        if (listening) {
+            again(500L)
+        }
     }
 
     // ---------- voice out ----------
@@ -1998,6 +2165,8 @@ class OverlayService : Service() {
     }
 
     private fun listenOnce() {
+        if (dictating) return
+
         val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(
                 RecognizerIntent.EXTRA_LANGUAGE_MODEL,
@@ -2012,7 +2181,9 @@ class OverlayService : Service() {
 
     private fun again(ms: Long) {
         h.postDelayed({
-            if (listening && !paused) listenOnce()
+            if (listening && !paused && !dictating) {
+                listenOnce()
+            }
         }, ms)
     }
 
@@ -2035,7 +2206,7 @@ class OverlayService : Service() {
     }
 
     private fun heard(t: String) {
-        if (busy) return
+        if (busy || dictating) return
 
         val m = WAKE.find(t)
 
