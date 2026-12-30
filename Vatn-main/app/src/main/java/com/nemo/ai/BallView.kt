@@ -234,15 +234,9 @@ class BallView(ctx: Context) : View(ctx) {
 
         canvas.drawCircle(cx, cy, radius, spherePaint)
 
-        // Surface pattern
+        // Animated surface pattern
         if (basePattern != "plain") {
             canvas.save()
-            canvas.clipRect(
-                cx - radius,
-                cy - radius,
-                cx + radius,
-                cy + radius
-            )
 
             canvas.clipPath(
                 Path().apply {
@@ -253,7 +247,6 @@ class BallView(ctx: Context) : View(ctx) {
             val speed = if (state == 2) 0.9f else 0.12f
             val shift = (time * speed) % hexDx
 
-            // Fewer pattern cells = less work per frame.
             for (row in -3..3) {
                 for (col in -4..4) {
 
@@ -333,10 +326,8 @@ class BallView(ctx: Context) : View(ctx) {
             highlightPaint
         )
 
-        // Animate only when an effect or active state needs it.
-        if (effect != "none" || state != 0) {
-            postInvalidateOnAnimation()
-        }
+        // Always redraw: idle movement and pattern rotation must continue.
+        postInvalidateOnAnimation()
     }
 
     override fun onDetachedFromWindow() {
