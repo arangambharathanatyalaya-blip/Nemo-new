@@ -21,6 +21,10 @@ class MainActivity : Activity() {
 
     private lateinit var apiKeyInput: EditText
 
+    companion object {
+        private const val PERMISSION_REQUEST = 101
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -54,7 +58,7 @@ class MainActivity : Activity() {
                 Complete the setup below and press Start Nemo.
 
                 Long-press the floating ball to open its options.
-                You can manage your calendar directly through Nemo chat.
+                Ask Nemo about your calendar directly in chat.
             """.trimIndent()
 
             textSize = 15f
@@ -87,7 +91,7 @@ class MainActivity : Activity() {
             }
         })
 
-        root.addView(makeButton("2. Allow microphone and notifications") {
+        root.addView(makeButton("2. Allow microphone, calendar and notifications") {
             requestNemoPermissions()
         })
 
@@ -110,15 +114,14 @@ class MainActivity : Activity() {
     ): Button {
         return Button(this).apply {
             text = title
-            setOnClickListener {
-                action()
-            }
+            setOnClickListener { action() }
         }
     }
 
     private fun requestNemoPermissions() {
         val permissions = mutableListOf(
-            Manifest.permission.RECORD_AUDIO
+            Manifest.permission.RECORD_AUDIO,
+            Manifest.permission.READ_CALENDAR
         )
 
         if (Build.VERSION.SDK_INT >= 33) {
@@ -132,19 +135,18 @@ class MainActivity : Activity() {
         }
 
         if (missing.isEmpty()) {
-            toast("Microphone and notification permissions are ready.")
+            toast("Microphone, calendar and notification permissions are ready.")
             return
         }
 
         requestPermissions(
             missing.toTypedArray(),
-            101
+            PERMISSION_REQUEST
         )
     }
 
     private fun startNemo() {
 
-        // Save the API key.
         Cfg.p(this)
             .edit()
             .putString(
@@ -153,13 +155,11 @@ class MainActivity : Activity() {
             )
             .apply()
 
-        // Check floating-window permission.
         if (!Settings.canDrawOverlays(this)) {
             toast("Please allow display over other apps first.")
             return
         }
 
-        // Check microphone permission.
         if (
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
             PackageManager.PERMISSION_GRANTED
@@ -169,7 +169,6 @@ class MainActivity : Activity() {
             return
         }
 
-        // Start Nemo.
         try {
             val serviceIntent = Intent(
                 this,
@@ -201,10 +200,16 @@ class MainActivity : Activity() {
             grantResults
         )
 
-        if (requestCode == 101) {
+        if (requestCode == PERMISSION_REQUEST) {
+
             val microphoneGranted =
                 checkSelfPermission(
                     Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+
+            val calendarGranted =
+                checkSelfPermission(
+                    Manifest.permission.READ_CALENDAR
                 ) == PackageManager.PERMISSION_GRANTED
 
             val notificationGranted =
@@ -213,12 +218,16 @@ class MainActivity : Activity() {
                     Manifest.permission.POST_NOTIFICATIONS
                 ) == PackageManager.PERMISSION_GRANTED
 
-            if (microphoneGranted && notificationGranted) {
-                toast("All requested permissions granted.")
-            } else if (!microphoneGranted) {
-                toast("Microphone permission is required for voice features.")
+            if (microphoneGranted && calendarGranted && notificationGranted) {
+                toast("All Nemo permissions granted.")
             } else {
-                toast("Notifications are disabled. Some reminders may not appear.")
+                val missing = mutableListOf<String>()
+
+                if (!microphoneGranted) missing.add("microphone")
+                if (!calendarGranted) missing.add("calendar")
+                if (!notificationGranted) missing.add("notifications")
+
+                toast("Not granted: ${missing.joinToString()}. Calendar and notification features may be limited.")
             }
         }
     }
