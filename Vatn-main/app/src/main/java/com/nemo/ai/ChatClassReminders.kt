@@ -9,6 +9,7 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Build
 import java.util.Calendar
@@ -35,7 +36,7 @@ object ChatClassReminders {
     private const val PENDING_TIMEOUT = 30 * 60 * 1000L
 
     private val timePattern = Regex(
-        """(?<!\d)(2[0-3]|1[0-9]|0?[0-9]|[1-9])(?:(?:\s*:\s*|\s+)([0-5][0-9]))?\s*(AM|PM)?\b""",
+        """(?<!\d)(2[0-3]|1[0-9]|0?[0-9])(?:(?:\s*:\s*|\s+)([0-5][0-9]))?\s*(AM|PM)?\b""",
         RegexOption.IGNORE_CASE
     )
 
@@ -48,27 +49,20 @@ object ChatClassReminders {
             Context.MODE_PRIVATE
         )
 
-        // Handle the answer to Nemo's pending AM/PM question.
+        // Handle an earlier AM/PM question.
         val pending = prefs.getString(PENDING_TEXT, null)
         val pendingTime = prefs.getLong(PENDING_TIME, 0L)
 
         if (pending != null) {
             if (System.currentTimeMillis() - pendingTime > PENDING_TIMEOUT) {
-                prefs.edit()
-                    .remove(PENDING_TEXT)
-                    .remove(PENDING_TIME)
-                    .apply()
+                clearPending(prefs)
             } else {
                 val answer = text.lowercase(Locale.ROOT)
                     .replace(".", "")
                     .trim()
 
                 if (answer in listOf("cancel", "stop", "no")) {
-                    prefs.edit()
-                        .remove(PENDING_TEXT)
-                        .remove(PENDING_TIME)
-                        .apply()
-
+                    clearPending(prefs)
                     return "Okay, I've cancelled that class reminder request."
                 }
 
@@ -79,33 +73,28 @@ object ChatClassReminders {
                 }
 
                 if (meridiem != null) {
-                    prefs.edit()
-                        .remove(PENDING_TEXT)
-                        .remove(PENDING_TIME)
-                        .apply()
+                    clearPending(prefs)
 
-                    val timeRegex = Regex(
-                        """(\b(?:at|by)\s+(?:2[0-3]|1[0-9]|0?[0-9]|[1-9])(?:(?:\s*:\s*|\s+)[0-5][0-9])?)\b""",
+                    val updated = Regex(
+                        """(\b(?:at|by)\s+(?:2[0-3]|1[0-9]|0?[0-9])(?:(?:\s*:\s*|\s+)[0-5][0-9])?)\b""",
                         RegexOption.IGNORE_CASE
-                    )
-
-                    val updated = timeRegex.replaceFirst(
-                        pending
-                    ) { match ->
-                        "${match.value} $meridiem"
+                    ).replaceFirst(pending) {
+                        "${it.value} $meridiem"
                     }
 
                     return handle(context, updated)
                 }
 
-                // A new class request can replace the pending request.
+                // A new class request replaces the old pending request.
                 if (!Regex(
                         """\bclass\b""",
                         RegexOption.IGNORE_CASE
                     ).containsMatchIn(text)
                 ) {
-                    return "Is the class at AM or PM? Please reply AM or PM."
+                    return "Is the class time AM or PM? Please reply AM or PM."
                 }
+
+                clearPending(prefs)
             }
         }
 
@@ -115,54 +104,50 @@ object ChatClassReminders {
             ).containsMatchIn(text)
         ) return null
 
-        /*
-         * Prefer the time immediately after "at" or "by".
-         * This avoids reading numbers in phrases like
-         * "Class 11 at 6:30 PM".
-         */
+        // Prefer the time after "at" or "by".
         val atMatch = Regex(
-            """\b(?:at|by)\s+((?:2[0-3]|1[0-9]|0?[0-9]|[1-9])(?:(?:\s*:\s*|\s+)[0-5][0-9])?\s*(?:AM|PM)?)\b""",
+            """\b(?:at|by)\s+((?:2[0-3]|1[0-9]|0?[0-9])(?:(?:\s*:\s*|\s+)[0-5][0-9])?\s*(?:AM|PM)?)\b""",
             RegexOption.IGNORE_CASE
         ).find(text)
 
-        val timeMatch = if (atMatch != null) {
+        val timeMatch: TimeData? = if (atMatch != null) {
             val value = atMatch.groupValues[1]
             val local = timePattern.find(value)
 
             local?.let {
+                val start = atMatch.range.first +
+                    atMatch.value.indexOf(value) +
+                    it.range.first
+
                 TimeData(
                     hour = it.groupValues[1].toInt(),
                     minute = it.groupValues[2]
                         .takeIf(String::isNotBlank)
                         ?.toInt() ?: 0,
                     meridiem = it.groupValues[3].uppercase(Locale.ROOT),
-                    start = atMatch.range.first +
-                        atMatch.value.indexOf(value),
-                    end = atMatch.range.first +
-                        atMatch.value.indexOf(value) +
-                        it.range.last + 1
+                    start = start
                 )
             }
         } else {
-            val matches = timePattern.findAll(text).toList()
+            val match = timePattern.findAll(text).lastOrNull()
 
-            if (matches.isEmpty()) null
-            else {
-                val match = matches.last()
-
+            match?.let {
                 TimeData(
-                    hour = match.groupValues[1].toInt(),
-                    minute = match.groupValues[2]
+                    hour = it.groupValues[1].toInt(),
+                    minute = it.groupValues[2]
                         .takeIf(String::isNotBlank)
                         ?.toInt() ?: 0,
-                    meridiem = match.groupValues[3].uppercase(Locale.ROOT),
-                    start = match.range.first,
-                    end = match.range.last + 1
+                    meridiem = it.groupValues[3].uppercase(Locale.ROOT),
+                    start = it.range.first
                 )
             }
-        } ?: return "Please include the class time, for example: Paatu class at 10:25 AM tomorrow."
+        }
 
-        // Never guess AM or PM for ambiguous 1–12 hour times.
+        if (timeMatch == null) {
+            return "Please include the class time, for example: Maths class at 10:25 AM tomorrow."
+        }
+
+        // Ask AM/PM instead of guessing for ambiguous 12-hour times.
         if (
             timeMatch.meridiem.isBlank() &&
             timeMatch.hour in 1..12
@@ -200,7 +185,6 @@ object ChatClassReminders {
         ).find(text)
 
         val dateText = dateMatch?.value?.lowercase(Locale.ROOT)
-
         val now = System.currentTimeMillis()
 
         val calendar = Calendar.getInstance().apply {
@@ -228,8 +212,8 @@ object ChatClassReminders {
                     else -> Calendar.SATURDAY
                 }
 
-                val current = calendar.get(Calendar.DAY_OF_WEEK)
-                var days = (target - current + 7) % 7
+                val currentDay = calendar.get(Calendar.DAY_OF_WEEK)
+                var days = (target - currentDay + 7) % 7
 
                 if (days == 0 && calendar.timeInMillis <= now) {
                     days = 7
@@ -238,12 +222,14 @@ object ChatClassReminders {
                 calendar.add(Calendar.DAY_OF_YEAR, days)
             }
 
+            "today" -> {
+                if (calendar.timeInMillis <= now) {
+                    return "That class time has already passed today. Please give a future time."
+                }
+            }
+
             else -> {
                 if (calendar.timeInMillis <= now) {
-                    if (dateText == "today") {
-                        return "That class time has already passed today. Please give a future time."
-                    }
-
                     calendar.add(Calendar.DAY_OF_YEAR, 1)
                 }
             }
@@ -267,13 +253,14 @@ object ChatClassReminders {
             .trim(' ', ',', '-', ':')
 
         if (!className.contains("class", ignoreCase = true)) {
-            return "Please include the class name, for example: Mirudangam class at 10 AM tomorrow."
+            return "Please include the class name, for example: Maths class at 10 AM tomorrow."
         }
 
         className = className
             .replace(Regex("""\s+"""), " ")
             .trim()
 
+        // Extract and validate an optional class link.
         val linkMatch = Regex(
             """https?://[^\s,]+""",
             RegexOption.IGNORE_CASE
@@ -294,15 +281,22 @@ object ChatClassReminders {
             }
         }
 
+        /*
+         * Recognise app names anywhere in the request.
+         * The word "on" is optional.
+         */
         val platformMatch = Regex(
-            """(?i)\bon\s+(Google Meet|Zoom|Arattai)\b"""
+            """(?i)\b(Google\s*Meet|Meet|Zoom|Arattai)\b"""
         ).find(text)
 
-        val platform = platformMatch
-            ?.groupValues
-            ?.get(1)
-            ?.trim()
-            ?: "Online"
+        val platform = when (
+            platformMatch?.groupValues?.get(1)?.lowercase(Locale.ROOT)
+        ) {
+            "google meet", "meet" -> "Google Meet"
+            "zoom" -> "Zoom"
+            "arattai" -> "Arattai"
+            else -> "Online"
+        }
 
         val id = UUID.randomUUID().hashCode()
             .let {
@@ -391,12 +385,18 @@ object ChatClassReminders {
             "I'll notify you 15 minutes before the class and again when it starts."
     }
 
+    private fun clearPending(prefs: SharedPreferences) {
+        prefs.edit()
+            .remove(PENDING_TEXT)
+            .remove(PENDING_TIME)
+            .apply()
+    }
+
     private data class TimeData(
         val hour: Int,
         val minute: Int,
         val meridiem: String,
-        val start: Int,
-        val end: Int
+        val start: Int
     )
 
     private fun scheduleAlarm(
@@ -498,6 +498,7 @@ object ChatClassReminders {
         link: String
     ): Pair<Intent, Boolean> {
 
+        // A supplied meeting link always takes priority.
         if (link.isNotBlank()) {
             return Pair(
                 Intent(Intent.ACTION_VIEW, Uri.parse(link))
@@ -507,17 +508,21 @@ object ChatClassReminders {
         }
 
         val packages = when {
-            platform.contains("Google Meet", true) -> listOf(
+            platform.equals("Google Meet", true) -> listOf(
                 "com.google.android.apps.tachyon",
                 "com.google.android.apps.meetings"
             )
 
-            platform.contains("Zoom", true) -> listOf(
+            platform.equals("Zoom", true) -> listOf(
                 "us.zoom.videomeetings"
             )
 
-            platform.contains("Arattai", true) -> listOf(
-                "com.aratai.chat"
+            /*
+             * Arattai package IDs can vary by app release.
+             * Try the commonly used package first.
+             */
+            platform.equals("Arattai", true) -> listOf(
+                "com.arattai"
             )
 
             else -> emptyList()
@@ -539,6 +544,7 @@ object ChatClassReminders {
             }
         }
 
+        // If the requested app is unavailable, open Nemo.
         return Pair(
             Intent(context, MainActivity::class.java).addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -626,8 +632,11 @@ object ChatClassReminders {
                         appAvailable ->
                             "Tap to open $platform."
 
+                        platform != "Online" ->
+                            "$platform could not be opened. Tap to open Nemo."
+
                         else ->
-                            "$platform is not installed. Tap to open Nemo."
+                            "Tap to open Nemo."
                     }
                 )
                 .setContentIntent(contentIntent)
