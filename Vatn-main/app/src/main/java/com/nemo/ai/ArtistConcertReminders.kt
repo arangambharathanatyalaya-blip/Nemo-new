@@ -20,7 +20,6 @@ object ArtistConcertCalendar {
 
     private const val PREF = "nemo_artist_calendar"
     private const val PENDING = "pending_event"
-    private const val DAY_MS = 24L * 60L * 60L * 1000L
 
     data class Event(
         val title: String,
@@ -36,7 +35,8 @@ object ArtistConcertCalendar {
         val pending = prefs.getString(PENDING, null)
 
         if (pending != null) {
-            if (input.equals("cancel", true) ||
+            if (
+                input.equals("cancel", true) ||
                 input.equals("no", true) ||
                 input.equals("cancel concert", true)
             ) {
@@ -72,8 +72,8 @@ object ArtistConcertCalendar {
                 return result.removePrefix("ERROR:")
             }
 
-            // A new concert request replaces the previous pending request.
-            if (input.contains(" concert ", true) ||
+            if (
+                input.contains(" concert ", true) ||
                 input.contains(" performance ", true)
             ) {
                 prefs.edit().remove(PENDING).apply()
@@ -113,10 +113,12 @@ object ArtistConcertCalendar {
         val match = pattern.find(input) ?: return null
 
         var title = match.groupValues[1].trim()
+
         title = title.replace(
             Regex("(?i)^(please\\s+)?(add|create|schedule|save)\\s+"),
             ""
         )
+
         title = title.replace(
             Regex("(?i)^(a\\s+)?(concert|performance|event)\\s+(called\\s+)?"),
             ""
@@ -200,6 +202,7 @@ object ArtistConcertCalendar {
         calendars.use {
             while (it.moveToNext()) {
                 val type = it.getString(1)
+
                 if (type == "com.google") {
                     calendarId = it.getLong(0)
                     break
@@ -260,7 +263,7 @@ object ArtistConcertCalendar {
                     reminder
                 )
             } catch (_: Exception) {
-                // The event is saved even if the reminder cannot be added.
+                // Event remains saved if reminder insertion fails.
             }
         }
 
@@ -284,6 +287,7 @@ object ArtistConcertCalendar {
         }
 
         val now = System.currentTimeMillis()
+
         val projection = arrayOf(
             CalendarContract.Events._ID,
             CalendarContract.Events.TITLE,
@@ -343,7 +347,10 @@ object ArtistConcertCalendar {
                 ),
                 "${CalendarContract.Events.TITLE} LIKE ? AND " +
                     "${CalendarContract.Events.DTSTART}>=?",
-                arrayOf("%$name%", System.currentTimeMillis().toString()),
+                arrayOf(
+                    "%$name%",
+                    System.currentTimeMillis().toString()
+                ),
                 null
             )
         } catch (_: Exception) {
@@ -373,8 +380,11 @@ object ArtistConcertCalendar {
                 arrayOf(ids.first().toString())
             )
 
-            if (deleted > 0) "✅ Event cancelled in Google Calendar."
-            else "I couldn't cancel that event."
+            if (deleted > 0) {
+                "✅ Event cancelled in Google Calendar."
+            } else {
+                "I couldn't cancel that event."
+            }
         } catch (_: Exception) {
             "I couldn't cancel that event. Please check Calendar permissions."
         }
@@ -414,11 +424,11 @@ object ArtistConcertCalendar {
         } ?: return null
 
         val dateCal = Calendar.getInstance().apply {
-            time = parsedDate
+            this.time = parsedDate
         }
 
         val timeCal = Calendar.getInstance().apply {
-            time = parsedTime
+            this.time = parsedTime
         }
 
         return Calendar.getInstance().apply {
@@ -442,6 +452,7 @@ object ArtistConcertCalendar {
                     Uri.parse("package:${context.packageName}")
                 ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
-        } catch (_: Exception) {}
+        } catch (_: Exception) {
+        }
     }
 }
