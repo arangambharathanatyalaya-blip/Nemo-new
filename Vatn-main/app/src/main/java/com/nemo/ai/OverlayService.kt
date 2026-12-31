@@ -723,7 +723,6 @@ class OverlayService : Service() {
             }
         }
 
-        // Voice typing button in bubble.html.
         @JavascriptInterface
         fun dictate() {
             h.post {
@@ -1296,6 +1295,14 @@ class OverlayService : Service() {
 
         val trimmed = text.trim()
 
+        // Google Calendar concert commands.
+        // Handles adding, confirming, listing and cancelling concerts.
+        ArtistConcertCalendar.handle(this, trimmed)?.let { message ->
+            render(text, JSONObject().put("say", message))
+            speak(message)
+            return
+        }
+
         handleArattaiCommand(trimmed)?.let { message ->
             render(text, JSONObject().put("say", message).put("err", true))
             speak(message)
@@ -1760,8 +1767,6 @@ class OverlayService : Service() {
 
         try {
             tts?.stop()
-
-            // Pause the wake-word recogniser during chat dictation.
             rec?.cancel()
 
             dictating = true
@@ -1777,23 +1782,12 @@ class OverlayService : Service() {
                 object : RecognitionListener {
 
                     override fun onReadyForSpeech(params: Bundle?) {}
-
                     override fun onBeginningOfSpeech() {}
-
                     override fun onRmsChanged(rmsdB: Float) {}
-
                     override fun onBufferReceived(buffer: ByteArray?) {}
-
                     override fun onEndOfSpeech() {}
-
-                    override fun onPartialResults(
-                        partialResults: Bundle?
-                    ) {}
-
-                    override fun onEvent(
-                        eventType: Int,
-                        params: Bundle?
-                    ) {}
+                    override fun onPartialResults(partialResults: Bundle?) {}
+                    override fun onEvent(eventType: Int, params: Bundle?) {}
 
                     override fun onError(error: Int) {
                         h.post {
