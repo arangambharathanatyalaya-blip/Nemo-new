@@ -1,3 +1,4 @@
+
 package com.nemo.ai
 
 import android.Manifest
@@ -1294,6 +1295,11 @@ class OverlayService : Service() {
         if (text.isBlank()) return
 
         val trimmed = text.trim()
+
+        // Open a requested scripture or Prabandham website.
+        if (ScriptureKnowledge.handleOpenCommand(this, trimmed)) {
+            return
+        }
 
         // Google Calendar concert commands.
         // Handles adding, confirming, listing and cancelling concerts.
