@@ -276,7 +276,6 @@ class OverlayService : Service() {
     private fun ballSize() =
         (110 * dp * Cfg.get(this, "size").toFloat()).toInt()
 
-    /** Swaps the default "vats" for the nickname you chose. */
     private fun nk(s: String): String {
         val n = Cfg.get(this, "nick")
         return if (n == "vats") s else s.replace(
@@ -712,23 +711,17 @@ class OverlayService : Service() {
 
         @JavascriptInterface
         fun camera() {
-            h.post {
-                openPhotoPicker("camera")
-            }
+            h.post { openPhotoPicker("camera") }
         }
 
         @JavascriptInterface
         fun gallery() {
-            h.post {
-                openPhotoPicker("gallery")
-            }
+            h.post { openPhotoPicker("gallery") }
         }
 
         @JavascriptInterface
         fun dictate() {
-            h.post {
-                startDictation()
-            }
+            h.post { startDictation() }
         }
 
         @JavascriptInterface
@@ -765,18 +758,13 @@ class OverlayService : Service() {
             h.post {
                 try {
                     val intent = Intent(Intent.ACTION_VIEW).apply {
-                        setDataAndType(
-                            Uri.parse(uri),
-                            "application/pdf"
-                        )
+                        setDataAndType(Uri.parse(uri), "application/pdf")
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
                     startActivity(intent)
                 } catch (_: Exception) {
-                    toast(
-                        "PDF saved in Downloads, but no PDF viewer was found."
-                    )
+                    toast("PDF saved in Downloads, but no PDF viewer was found.")
                 }
             }
         }
@@ -832,10 +820,7 @@ class OverlayService : Service() {
 
                     val commands = pending.toList()
                     pending.clear()
-
-                    commands.forEach {
-                        wv.evaluateJavascript(it, null)
-                    }
+                    commands.forEach { wv.evaluateJavascript(it, null) }
                 } catch (_: Exception) {
                     webReady = false
                 }
@@ -904,7 +889,6 @@ class OverlayService : Service() {
         bubbleLp?.let { lp ->
             lp.flags =
                 lp.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-
             lp.softInputMode =
                 WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
                 WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
@@ -913,9 +897,7 @@ class OverlayService : Service() {
         try {
             val imm = getSystemService(INPUT_METHOD_SERVICE)
                 as android.view.inputmethod.InputMethodManager
-            web?.let {
-                imm.hideSoftInputFromWindow(it.windowToken, 0)
-            }
+            web?.let { imm.hideSoftInputFromWindow(it.windowToken, 0) }
         } catch (_: Exception) {}
 
         if (shown) {
@@ -992,49 +974,31 @@ class OverlayService : Service() {
 
     private fun isPdfRequest(text: String): Boolean {
         val t = text.lowercase()
-
         val asksForPdf =
             Regex("\\b(pdf|pdf file|as a pdf)\\b").containsMatchIn(t)
-
         val asksToCreate =
             Regex("\\b(create|make|generate|prepare|save|export)\\b")
                 .containsMatchIn(t)
-
         return asksForPdf && asksToCreate
     }
 
     private fun extractPdfTopic(text: String): String {
         var t = text.trim()
-
+        t = t.replace(Regex("(?i)^\\s*nemo[,:]?\\s*"), "")
         t = t.replace(
-            Regex("(?i)^\\s*nemo[,:]?\\s*"),
-            ""
-        )
-
-        t = t.replace(
-            Regex(
-                "(?i)\\b(please|create|make|generate|prepare|save|export)\\b"
-            ),
+            Regex("(?i)\\b(please|create|make|generate|prepare|save|export)\\b"),
             " "
         )
-
         t = t.replace(
             Regex("(?i)\\b(a|an|the|detailed|comprehensive)\\b"),
             " "
         )
-
         t = t.replace(
             Regex("(?i)\\b(pdf|file|notes|study notes)\\b"),
             " "
         )
-
-        t = t.replace(
-            Regex("(?i)\\b(about|on|for me|for)\\b"),
-            " "
-        )
-
+        t = t.replace(Regex("(?i)\\b(about|on|for me|for)\\b"), " ")
         t = t.replace(Regex("\\s+"), " ").trim()
-
         return t.ifBlank { "Class 11 Physics Study Notes" }
     }
 
@@ -1042,10 +1006,7 @@ class OverlayService : Service() {
         if (busy) {
             render(
                 request,
-                JSONObject().put(
-                    "say",
-                    "Please wait for the current answer to finish."
-                )
+                JSONObject().put("say", "Please wait for the current answer to finish.")
             )
             return
         }
@@ -1107,11 +1068,9 @@ class OverlayService : Service() {
 
                 val body = buildString {
                     append(notes.optString("say", ""))
-
                     val table = notes.optJSONObject("table")
                     if (table != null) {
                         append("\n\nIMPORTANT TABLE\n")
-
                         val headers = table.optJSONArray("headers")
                         val rows = table.optJSONArray("rows")
 
@@ -1138,9 +1097,7 @@ class OverlayService : Service() {
                     }
                 }.trim()
 
-                if (body.isBlank()) {
-                    error("Nemo did not return any study notes.")
-                }
+                if (body.isBlank()) error("Nemo did not return any study notes.")
 
                 val nice = try {
                     val data = JSONObject().put("doc", notes.optString("say", ""))
@@ -1159,9 +1116,7 @@ class OverlayService : Service() {
                     body
                 )
 
-                if (pdfUri.isBlank()) {
-                    error("The PDF was not saved.")
-                }
+                if (pdfUri.isBlank()) error("The PDF was not saved.")
             } catch (e: Exception) {
                 errorMessage = e.message ?: "Unknown error"
             }
@@ -1172,12 +1127,8 @@ class OverlayService : Service() {
 
                 if (pdfUri != null) {
                     val result = JSONObject()
-                        .put(
-                            "say",
-                            "Your study notes PDF has been saved in Downloads."
-                        )
+                        .put("say", "Your study notes PDF has been saved in Downloads.")
                         .put("pdfUri", pdfUri)
-
                     render(request, result)
                     speak("Your study notes PDF has been saved in Downloads.")
                 } else {
@@ -1289,6 +1240,75 @@ class OverlayService : Service() {
         }
     }
 
+    // ---------- Divya Prabandham knowledge ----------
+
+    private fun handleDivyaPrabandhamCommand(text: String): Boolean {
+        val input = text.trim()
+
+        val command = Regex(
+            "(?is)^(?:nemo[, ]*)?(?:please\\s+)?(?:search|find|look up|show me)\\s+(.+)$"
+        ).find(input) ?: return false
+
+        val query = command.groupValues[1].trim()
+
+        val scriptureTerms = listOf(
+            "divya prabandham",
+            "divyaprabandham",
+            "thiruppavai",
+            "tiruppavai",
+            "pasuram",
+            "pasurams",
+            "azhwar",
+            "alwar",
+            "periyalwar",
+            "andal",
+            "nammalwar",
+            "thiruvaimozhi",
+            "thirumozhi",
+            "nachiyar"
+        )
+
+        if (scriptureTerms.none {
+                query.contains(it, ignoreCase = true)
+            }) return false
+
+        if (busy) {
+            toast("Please wait for the current answer to finish.")
+            return true
+        }
+
+        busy = true
+        setState(2)
+        render(input, JSONObject().put("thinking", true))
+
+        DivyaPrabandhamKnowledge.search(
+            this,
+            query,
+            5
+        ) { result ->
+
+            busy = false
+            setState(0)
+
+            val answer =
+                DivyaPrabandhamKnowledge.formatResults(result)
+
+            val response = JSONObject()
+                .put("say", answer)
+                .put("err", result.passages.isEmpty())
+
+            render(input, response)
+
+            if (result.passages.isNotEmpty()) {
+                speak("I found ${result.passages.size} matching passages.")
+            } else {
+                speak(result.message)
+            }
+        }
+
+        return true
+    }
+
     // ---------- chat requests ----------
 
     private fun ask(text: String) {
@@ -1296,13 +1316,17 @@ class OverlayService : Service() {
 
         val trimmed = text.trim()
 
+        // Search the Divya Prabandham knowledge library.
+        if (handleDivyaPrabandhamCommand(trimmed)) {
+            return
+        }
+
         // Open a requested scripture or Prabandham website.
         if (ScriptureKnowledge.handleOpenCommand(this, trimmed)) {
             return
         }
 
         // Google Calendar concert commands.
-        // Handles adding, confirming, listing and cancelling concerts.
         ArtistConcertCalendar.handle(this, trimmed)?.let { message ->
             render(text, JSONObject().put("say", message))
             speak(message)
@@ -1786,7 +1810,6 @@ class OverlayService : Service() {
 
             dictationRec?.setRecognitionListener(
                 object : RecognitionListener {
-
                     override fun onReadyForSpeech(params: Bundle?) {}
                     override fun onBeginningOfSpeech() {}
                     override fun onRmsChanged(rmsdB: Float) {}
@@ -1798,7 +1821,6 @@ class OverlayService : Service() {
                     override fun onError(error: Int) {
                         h.post {
                             finishDictation()
-
                             if (
                                 error != SpeechRecognizer.ERROR_CLIENT &&
                                 error != SpeechRecognizer.ERROR_RECOGNIZER_BUSY
@@ -1837,18 +1859,9 @@ class OverlayService : Service() {
                     RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                     RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
                 )
-                putExtra(
-                    RecognizerIntent.EXTRA_LANGUAGE,
-                    vlang()
-                )
-                putExtra(
-                    RecognizerIntent.EXTRA_PARTIAL_RESULTS,
-                    false
-                )
-                putExtra(
-                    RecognizerIntent.EXTRA_MAX_RESULTS,
-                    1
-                )
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, vlang())
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             }
 
             dictationRec?.startListening(intent)
@@ -1867,12 +1880,9 @@ class OverlayService : Service() {
         } catch (_: Exception) {}
 
         dictationRec = null
-
         setState(if (awake) 1 else 0)
 
-        if (listening) {
-            again(500L)
-        }
+        if (listening) again(500L)
     }
 
     // ---------- voice out ----------
@@ -2137,9 +2147,7 @@ class OverlayService : Service() {
                 override fun onEvent(t: Int, b: Bundle?) {}
 
                 override fun onError(e: Int) {
-                    if (
-                        e == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS
-                    ) {
+                    if (e == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                         listening = false
                         return
                     }
